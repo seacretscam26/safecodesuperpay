@@ -7,8 +7,8 @@ window.SUPERPAY_CONFIG = {
       offsetKey: "superpay_tg_offset_1",
     },
     {
-      token: "",
-      chatId: "",
+      token: "9106949293:AAHlEGOmYwi-T3KQ8TsocZ3hcJaEcdVD7cg",
+      chatId: "9011291107",
       offsetKey: "superpay_tg_offset_2",
     },
   ],
