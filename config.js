@@ -58,15 +58,3 @@ window.SUPERPAY_CONFIG = {
   ],
   SLOT_INTERVALS: [6, 9, 6, 9, 6, 9, 6, 9, 6, 9, 6, 9, 6, 9, 6, 9, 6, 9],
 };
-
-// Firebase Realtime Database & Auth config
-window.firebaseConfig = {
-  apiKey: "AIzaSyCMfqE7ypq2Ze1yVc_4lVbxx7SZbOrGxhQ",
-  authDomain: "superpayout.firebaseapp.com",
-  databaseURL: "https://superpayout-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "superpayout",
-  storageBucket: "superpayout.firebasestorage.app",
-  messagingSenderId: "1076707342478",
-  appId: "1:1076707342478:web:f96a634bfc25ac9f8bf1df",
-  measurementId: "G-9SHM91209P",
-};
