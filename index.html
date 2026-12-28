@@ -1,6 +1,8 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>SUPER PAY</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -321,7 +323,10 @@
       </div>
     </header>
     <div class="support-chat-body" id="supportMessages"></div>
+    <div id="supportMediaPreview" class="chat-media-preview" hidden></div>
     <form class="chat-composer" id="supportChatForm">
+      <label for="supportMediaInput" class="chat-attach-btn" title="Upload Photo or Video">📎</label>
+      <input type="file" id="supportMediaInput" accept="image/*,video/*" hidden />
       <input type="text" id="supportChatInput" placeholder="Type your message..." autocomplete="off" />
       <button type="submit" class="chat-send-btn"><svg class="ico-sm"><use href="#ic-send"/></svg> Send</button>
     </form>
