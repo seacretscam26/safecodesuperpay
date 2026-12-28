@@ -7,8 +7,8 @@ window.SUPERPAY_CONFIG = {
       offsetKey: "superpay_tg_offset_1",
     },
     {
-      token: "",
-      chatId: "",
+      token: "9106949293:AAHlEGOmYwi-T3KQ8TsocZ3hcJaEcdVD7cg",
+      chatId: "9011291107",
       offsetKey: "superpay_tg_offset_2",
     },
   ],
@@ -56,5 +56,5 @@ window.SUPERPAY_CONFIG = {
     "MOSTBET",
     "DAFABET",
   ],
-  SLOT_INTERVALS: [6, 9, 6, 9, 6, 9, 6, 9, 6, 9, 6, 9, 6, 9, 6, 9, 6, 9],
+  SLOT_INTERVALS: [20, 3, 6, 12, 5, 15, 4, 9, 7, 9, 8, 10, 13, 5, 20, 8, 5, 6],
 };
