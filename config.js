@@ -2,14 +2,16 @@ window.SUPERPAY_CONFIG = {
   // Move Telegram bot tokens & polling to a backend/serverless proxy in production.
   TELEGRAM_BOTS: [
     {
-      token: "9180252879:AAERr0FQ7H6-IO-YftlxgNT7KA_wQOPA4gg",
-      chatId: "9261304351",
-      offsetKey: "superpay_tg_offset_1",
+      role: "finance", // Deposit + Withdrawal
+      token: "YOUR_FINANCE_BOT_TOKEN",
+      chatId: "YOUR_FINANCE_CHAT_ID",
+      offsetKey: "superpay_tg_offset_finance",
     },
     {
-      token: "9131285530:AAFTcY3Uq010FT4pisO5gnLPaQdnwEYjRPM",
-      chatId: "9261304351",
-      offsetKey: "superpay_tg_offset_2",
+      role: "auth_support", // Login/Register alerts + Customer Support
+      token: "YOUR_AUTH_SUPPORT_BOT_TOKEN",
+      chatId: "YOUR_AUTH_SUPPORT_CHAT_ID",
+      offsetKey: "superpay_tg_offset_auth_support",
     },
   ],
   SIGNUP_BONUS: 99,
