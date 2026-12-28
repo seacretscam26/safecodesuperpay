@@ -6,7 +6,6 @@ document.addEventListener("DOMContentLoaded", () => {
     SESSION: "superpay_session_v1",
     THEME: "superpay_theme_v1",
   };
-  const SUPPORT_TICKET_KEY = "superpay_support_ticket_v1";
   const MERCHANT_UPI_ID = cfg.MERCHANT_UPI_ID || "ravi9956@fam";
   const QR_BY_AMOUNT = cfg.QR_BY_AMOUNT || {};
   const PRICE_TIERS = cfg.PRICE_TIERS || { all: [100], low: [100], high: [550] };
@@ -296,19 +295,25 @@ document.addEventListener("DOMContentLoaded", () => {
     return await sendTelegramRequest(caption, "dp:" + reqId, { withButtons: true });
   }
 
-  function loadSupportReplies(ticketId) {
+  function getSupportTicketKey(mobile) {
+    return `superpay_support_ticket_${mobile || "guest"}`;
+  }
+  function getSupportRepliesKey(mobile, ticketId) {
+    return `superpay_sup_replies_${mobile || "guest"}_${ticketId}`;
+  }
+  function loadSupportRepliesForUser(mobile, ticketId) {
     try {
-      return JSON.parse(localStorage.getItem("superpay_sup_replies_" + ticketId) || "[]");
+      return JSON.parse(localStorage.getItem(getSupportRepliesKey(mobile, ticketId)) || "[]");
     } catch (_) {
       return [];
     }
   }
-
-  function saveSupportReply(ticketId, msg) {
-    const list = loadSupportReplies(ticketId);
+  function saveSupportReplyForUser(mobile, ticketId, msg) {
+    const key = getSupportRepliesKey(mobile, ticketId);
+    const list = loadSupportRepliesForUser(mobile, ticketId);
     if (list.some((m) => String(m.id) === String(msg.id))) return;
     list.push(msg);
-    localStorage.setItem("superpay_sup_replies_" + ticketId, JSON.stringify(list));
+    localStorage.setItem(key, JSON.stringify(list));
   }
 
   function startTelegramPolling() {
@@ -348,16 +353,23 @@ document.addEventListener("DOMContentLoaded", () => {
             if (msg && msg.text && !msg.from?.is_bot) {
               const repliedText = msg.reply_to_message?.text || msg.reply_to_message?.caption || "";
               const ticketMatch = repliedText.match(/SUP[A-Z0-9]+/) || msg.text.match(/SUP[A-Z0-9]+/);
-              const ticketId = ticketMatch ? ticketMatch[0] : localStorage.getItem(SUPPORT_TICKET_KEY);
-              if (ticketId) {
+              const mobileMatch = repliedText.match(/\+91\s*(\d{10})/) || msg.text.match(/\+91\s*(\d{10})/);
+              const targetMobile = mobileMatch ? mobileMatch[1] : null;
+              const ticketId = ticketMatch
+                ? ticketMatch[0]
+                : (targetMobile ? localStorage.getItem(getSupportTicketKey(targetMobile)) : null);
+
+              if (ticketId && targetMobile) {
                 const cleanText = msg.text.replace(/^SUP[A-Z0-9]+\s*[:\-]\s*/i, "").trim();
                 if (cleanText) {
-                  saveSupportReply(ticketId, {
+                  saveSupportReplyForUser(targetMobile, ticketId, {
                     id: msg.message_id,
                     text: cleanText,
                     time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
                   });
-                  renderSupportRepliesForActiveTicket();
+                  if (activeUserMobile === targetMobile) {
+                    renderSupportRepliesForActiveTicket();
+                  }
                 }
               }
             }
@@ -454,7 +466,7 @@ document.addEventListener("DOMContentLoaded", () => {
       renderWithdrawalHistory();
       renderOrderHistory();
     }
-    if (e.key && e.key.startsWith("superpay_sup_replies_")) {
+    if (e.key && activeUserMobile && e.key.startsWith(`superpay_sup_replies_${activeUserMobile}_`)) {
       renderSupportRepliesForActiveTicket();
     }
   });
@@ -773,6 +785,7 @@ document.addEventListener("DOMContentLoaded", () => {
     authView.classList.remove("is-active");
     dashboardView.classList.add("is-active");
     setWithdrawMethod("bank");
+    if (supportMsgs) supportMsgs.innerHTML = "";
     renderOrderHistory();
     renderWithdrawalHistory();
     switchTab("tabHome");
@@ -932,6 +945,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("logoutBtn").addEventListener("click", () => {
     activeUserMobile = null;
     setSession(null);
+    if (supportMsgs) supportMsgs.innerHTML = "";
     document.getElementById("loginForm").reset();
     document.getElementById("loginStatus").textContent = "";
     showAuthPage("loginPage");
@@ -1147,9 +1161,10 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function renderSupportRepliesForActiveTicket() {
-    const ticketId = localStorage.getItem(SUPPORT_TICKET_KEY);
+    if (!activeUserMobile || !supportMsgs) return;
+    const ticketId = localStorage.getItem(getSupportTicketKey(activeUserMobile));
     if (!ticketId) return;
-    const msgs = loadSupportReplies(ticketId);
+    const msgs = loadSupportRepliesForUser(activeUserMobile, ticketId);
     for (const m of msgs) {
       appendSupportMsg(m.text, false, m.id);
     }
@@ -1160,7 +1175,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const file = supportMediaInput.files && supportMediaInput.files[0];
       if (file) {
         supportMediaPreview.hidden = false;
-        supportMediaPreview.innerHTML = `<span>${escapeHtml(file.name.slice(0, 26))}</span><button type="button" id="clearSupportMedia">✕</button>`;
+        supportMediaPreview.innerHTML = `<span>${escapeHtml(file.name.slice(0, 32))}</span><button type="button" id="clearSupportMedia">✕</button>`;
         document.getElementById("clearSupportMedia")?.addEventListener("click", () => {
           supportMediaInput.value = "";
           supportMediaPreview.hidden = true;
@@ -1202,12 +1217,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (submitBtn) submitBtn.disabled = true;
 
     const user = getActiveUser();
+    const mobileRaw = activeUserMobile || user?.mobile || "guest";
     const username = escapeHtml(user?.username || "Guest");
-    const mobile = escapeHtml(activeUserMobile || user?.mobile || "Unknown");
+    const mobile = escapeHtml(mobileRaw);
     const safeTxt = escapeHtml(txt);
 
-    const ticketId = localStorage.getItem(SUPPORT_TICKET_KEY) || genId("SUP");
-    localStorage.setItem(SUPPORT_TICKET_KEY, ticketId);
+    const ticketId = localStorage.getItem(getSupportTicketKey(mobileRaw)) || genId("SUP");
+    localStorage.setItem(getSupportTicketKey(mobileRaw), ticketId);
 
     const caption =
       `💬 <b>Support Chat</b>\n\n` +
