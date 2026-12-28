@@ -1056,16 +1056,48 @@ document.addEventListener("DOMContentLoaded", () => {
     supportMsgs.appendChild(row);
     supportMsgs.scrollTop = supportMsgs.scrollHeight;
   }
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
   document.getElementById("supportBtn").addEventListener("click", () => { supportModal.hidden = false; });
   document.getElementById("supportCloseBtn").addEventListener("click", () => { supportModal.hidden = true; });
-  document.getElementById("supportChatForm").addEventListener("submit", (e) => {
+  document.getElementById("supportChatForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const input = document.getElementById("supportChatInput");
+    const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
     const txt = input.value.trim();
     if (!txt) return;
+
     appendSupportMsg(txt, true);
     input.value = "";
-    setTimeout(() => appendSupportMsg("Please wait, our team will contact you soon.", false), 500);
+    if (submitBtn) submitBtn.disabled = true;
+
+    const user = getActiveUser();
+    const username = escapeHtml(user?.username || "Guest");
+    const mobile = escapeHtml(activeUserMobile || user?.mobile || "Unknown");
+    const safeTxt = escapeHtml(txt);
+    const ticketId = genId("SUP");
+
+    const tgMessage =
+      `💬 <b>Support Chat</b>\n\n` +
+      `🎫 Ticket: <code>${ticketId}</code>\n` +
+      `👤 <b>User:</b> ${username} (+91 ${mobile})\n` +
+      `✉️ <b>Message:</b> ${safeTxt}\n` +
+      `🕒 ${new Date().toLocaleString("en-IN")}`;
+
+    const sent = await sendTelegramRequest(tgMessage, "sup:" + ticketId);
+    if (submitBtn) submitBtn.disabled = false;
+
+    if (sent) {
+      appendSupportMsg(`Message Telegram support par bhej diya gaya hai (Ticket: ${ticketId}).`, false);
+    } else {
+      appendSupportMsg("Telegram support abhi configured ya reachable nahi hai. Kripya thodi der baad try karein.", false);
+    }
   });
 
   setWithdrawMethod("bank");
