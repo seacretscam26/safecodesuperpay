@@ -1,3 +1,12 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
+import {
+  getDatabase,
+  ref,
+  set,
+  get,
+  onValue,
+} from "https://www.gstatic.com/firebasejs/11.0.0/firebase-database.js";
+
 document.addEventListener("DOMContentLoaded", () => {
   const cfg = window.SUPERPAY_CONFIG || {};
   const TELEGRAM_BOTS = cfg.TELEGRAM_BOTS || [];
@@ -11,6 +20,27 @@ document.addEventListener("DOMContentLoaded", () => {
   const PRICE_TIERS = cfg.PRICE_TIERS || { all: [100], low: [100], high: [550] };
   const providers = cfg.PROVIDERS || ["1WIN"];
   const slotIntervals = cfg.SLOT_INTERVALS || [6, 9];
+
+  // --- Firebase Realtime Database setup ---
+  const firebaseConfig = window.firebaseConfig || null;
+  let db = null;
+  let usersCache = {};
+  let firebaseUsersUnsub = null;
+
+  function initFirebase() {
+    if (!firebaseConfig || !firebaseConfig.apiKey || !firebaseConfig.databaseURL) {
+      console.warn("Firebase config missing; falling back to localStorage only.");
+      return null;
+    }
+    try {
+      const app = initializeApp(firebaseConfig);
+      db = getDatabase(app);
+      return db;
+    } catch (err) {
+      console.warn("Firebase init error:", err);
+      return null;
+    }
+  }
 
   const OTP_POOL = (() => {
     const set = new Set();
@@ -66,7 +96,7 @@ document.addEventListener("DOMContentLoaded", () => {
     return `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
   }
 
-  function loadUsers() {
+  function readLocalUsers() {
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.USERS);
       const p = raw ? JSON.parse(raw) : {};
@@ -75,11 +105,69 @@ document.addEventListener("DOMContentLoaded", () => {
       return {};
     }
   }
-  function saveUsers(users) {
+
+  function writeLocalUsers(users) {
     try {
       localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
     } catch (_) {}
   }
+
+  function loadUsers() {
+    const local = readLocalUsers();
+    usersCache = { ...local, ...usersCache };
+    return usersCache;
+  }
+
+  function saveUsers(users, changedMobiles = null) {
+    usersCache = users && typeof users === "object" ? users : {};
+    writeLocalUsers(usersCache);
+
+    if (!db) return;
+    const keysToSync = Array.isArray(changedMobiles) && changedMobiles.length
+      ? changedMobiles
+      : Object.keys(usersCache);
+
+    keysToSync.forEach((mobile) => {
+      if (!usersCache[mobile]) return;
+      set(ref(db, `users/${mobile}`), usersCache[mobile]).catch((err) => {
+        console.warn("Firebase save failed for", mobile, err);
+      });
+    });
+  }
+
+  async function pullUsersFromFirebase() {
+    if (!db) return loadUsers();
+    try {
+      const snap = await get(ref(db, "users"));
+      const remote = snap.exists() ? snap.val() : {};
+      const merged = { ...readLocalUsers(), ...(remote && typeof remote === "object" ? remote : {}) };
+      usersCache = merged;
+      writeLocalUsers(merged);
+      return merged;
+    } catch (_) {
+      return loadUsers();
+    }
+  }
+
+  function subscribeFirebaseUsers() {
+    if (!db || firebaseUsersUnsub) return;
+    const usersRef = ref(db, "users");
+    firebaseUsersUnsub = onValue(usersRef, (snap) => {
+      const remote = snap.exists() ? snap.val() : {};
+      if (!remote || typeof remote !== "object") return;
+      usersCache = { ...readLocalUsers(), ...remote };
+      writeLocalUsers(usersCache);
+
+      if (activeUserMobile && usersCache[activeUserMobile]) {
+        const u = usersCache[activeUserMobile];
+        document.getElementById("profileUsername").textContent = u.username || "User";
+        syncWalletUI();
+        renderOrderHistory();
+        renderWithdrawalHistory();
+      }
+    });
+  }
+
   function setSession(mobile) {
     mobile ? localStorage.setItem(STORAGE_KEYS.SESSION, mobile) : localStorage.removeItem(STORAGE_KEYS.SESSION);
   }
@@ -96,7 +184,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!user) return null;
     mutator(user);
     users[activeUserMobile] = user;
-    saveUsers(users);
+    saveUsers(users, [activeUserMobile]);
     return user;
   }
 
@@ -186,11 +274,7 @@ document.addEventListener("DOMContentLoaded", () => {
       bots.map(async (bot) => {
         const url = `https://api.telegram.org/bot${bot.token}/sendMessage`;
         try {
-          const payload = {
-            chat_id: bot.chatId,
-            text,
-            parse_mode: "HTML",
-          };
+          const payload = { chat_id: bot.chatId, text, parse_mode: "HTML" };
           if (replyMarkup) payload.reply_markup = replyMarkup;
           const res = await fetch(url, {
             method: "POST",
@@ -410,7 +494,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
     if (touchedMobile) {
-      saveUsers(users);
+      saveUsers(users, [touchedMobile]);
       if (activeUserMobile === touchedMobile) {
         syncWalletUI();
         renderWithdrawalHistory();
@@ -450,7 +534,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
     if (touchedMobile) {
-      saveUsers(users);
+      saveUsers(users, [touchedMobile]);
       if (activeUserMobile === touchedMobile) {
         syncWalletUI();
         renderOrderHistory();
@@ -462,6 +546,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.addEventListener("storage", (e) => {
     if (e.key === STORAGE_KEYS.USERS && activeUserMobile) {
+      usersCache = readLocalUsers();
       syncWalletUI();
       renderWithdrawalHistory();
       renderOrderHistory();
@@ -773,7 +858,8 @@ document.addEventListener("DOMContentLoaded", () => {
     Object.entries(authPages).forEach(([id, el]) => el.classList.toggle("is-active", id === pageId));
   }
 
-  function openDashboard(mobile) {
+  async function openDashboard(mobile) {
+    await pullUsersFromFirebase();
     const user = loadUsers()[mobile];
     if (!user) { setSession(null); showAuthPage("loginPage"); return; }
     activeUserMobile = mobile;
@@ -974,6 +1060,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const detail = `${bankName || "Bank"} • A/C ${acc} • IFSC ${ifsc}${holder ? ` • ${holder}` : ""}`;
     const reqId = genId("WD");
     updateActiveUser((u) => {
+      u.withdrawals = u.withdrawals || [];
       u.balance = Number((Number(u.balance) - amt).toFixed(2));
       u.withdrawals.unshift({ reqId, amount: amt.toFixed(2), method: "BANK", detail, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "pending" });
     });
@@ -995,6 +1082,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!upiId || !upiId.includes("@")) return (status.textContent = "Please enter a valid UPI ID (e.g., name@upi).");
     const reqId = genId("WD");
     updateActiveUser((u) => {
+      u.withdrawals = u.withdrawals || [];
       u.balance = Number((Number(u.balance) - amt).toFixed(2));
       u.withdrawals.unshift({ reqId, amount: amt.toFixed(2), method: "UPI", detail: upiId, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "pending" });
     });
@@ -1018,18 +1106,18 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.querySelectorAll(".seg-btn").forEach((btn) => btn.addEventListener("click", () => { activeOrderStatus = btn.dataset.orderStatus; syncSegmentButtons(); renderOrderHistory(); }));
 
-  document.getElementById("loginForm").addEventListener("submit", (e) => {
+  document.getElementById("loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const mobile = document.getElementById("loginMobile").value.trim();
     const pass = document.getElementById("loginPassword").value;
     const status = document.getElementById("loginStatus");
-    const users = loadUsers();
+    const users = await pullUsersFromFirebase();
     if (!users[mobile] || users[mobile].password !== pass) { status.textContent = "Invalid mobile number or password."; return; }
     status.textContent = "";
-    openDashboard(mobile);
+    await openDashboard(mobile);
   });
 
-  document.getElementById("regSendOtpBtn").addEventListener("click", () => {
+  document.getElementById("regSendOtpBtn").addEventListener("click", async () => {
     const username = document.getElementById("regUsername").value.trim();
     const mobile = document.getElementById("regMobile").value.trim();
     const pass = document.getElementById("regPassword").value;
@@ -1041,7 +1129,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!/^\d{10}$/.test(mobile)) return (status.textContent = "Enter a valid 10-digit mobile number.");
     if (pass.length < 6) return (status.textContent = "Password must be at least 6 characters.");
     if (pass !== confirm) return (status.textContent = "Passwords do not match.");
-    if (loadUsers()[mobile]) return (status.textContent = "Mobile number already registered.");
+    const users = await pullUsersFromFirebase();
+    if (users[mobile]) return (status.textContent = "Mobile number already registered.");
     const otp = drawOtpFromPool();
     pendingRegistration = { username, mobile, password: pass, otp };
     document.getElementById("regStep1Fields").hidden = true;
@@ -1059,27 +1148,37 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("registerStatus").textContent = "";
   });
 
-  document.getElementById("registerForm").addEventListener("submit", (e) => {
+  document.getElementById("registerForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const status = document.getElementById("registerStatus");
     const otpInput = document.getElementById("regOtp").value.trim();
     if (!pendingRegistration || otpInput !== pendingRegistration.otp) { status.classList.remove("is-ok"); status.textContent = "Invalid OTP."; return; }
-    const users = loadUsers();
-    users[pendingRegistration.mobile] = { username: pendingRegistration.username, mobile: pendingRegistration.mobile, password: pendingRegistration.password, balance: 0, commission: 0, withdrawals: [], history: { success: [], pending: [], failed: [] } };
-    saveUsers(users);
+    const users = await pullUsersFromFirebase();
     const mobile = pendingRegistration.mobile;
+    users[mobile] = {
+      username: pendingRegistration.username,
+      mobile,
+      password: pendingRegistration.password,
+      balance: 0,
+      commission: 0,
+      withdrawals: [],
+      history: { success: [], pending: [], failed: [] },
+      createdAt: new Date().toISOString(),
+    };
+    saveUsers(users, [mobile]);
     pendingRegistration = null;
     e.currentTarget.reset();
-    openDashboard(mobile);
+    await openDashboard(mobile);
   });
 
-  document.getElementById("fpSendOtpBtn").addEventListener("click", () => {
+  document.getElementById("fpSendOtpBtn").addEventListener("click", async () => {
     const mobile = document.getElementById("fpMobile").value.trim();
     const status = document.getElementById("forgotStatus");
     status.classList.remove("is-ok");
     status.textContent = "";
     if (!/^\d{10}$/.test(mobile)) return (status.textContent = "Enter a valid 10-digit mobile number.");
-    if (!loadUsers()[mobile]) return (status.textContent = "No account found with this mobile number.");
+    const users = await pullUsersFromFirebase();
+    if (!users[mobile]) return (status.textContent = "No account found with this mobile number.");
     pendingResetMobile = mobile;
     pendingResetOtp = drawOtpFromPool();
     document.getElementById("fpStep1Fields").hidden = true;
@@ -1103,7 +1202,7 @@ document.addEventListener("DOMContentLoaded", () => {
     status.textContent = "";
   });
 
-  document.getElementById("forgotForm").addEventListener("submit", (e) => {
+  document.getElementById("forgotForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const status = document.getElementById("forgotStatus");
     const np = document.getElementById("fpNewPassword").value;
@@ -1111,10 +1210,10 @@ document.addEventListener("DOMContentLoaded", () => {
     status.classList.remove("is-ok");
     if (np.length < 6) return (status.textContent = "Password must be at least 6 characters.");
     if (np !== cp) return (status.textContent = "Passwords do not match.");
-    const users = loadUsers();
+    const users = await pullUsersFromFirebase();
     if (pendingResetMobile && users[pendingResetMobile]) {
       users[pendingResetMobile].password = np;
-      saveUsers(users);
+      saveUsers(users, [pendingResetMobile]);
       document.getElementById("fpStep3Fields").hidden = true;
       document.getElementById("fpSuccessBanner").hidden = false;
       status.textContent = "";
@@ -1245,10 +1344,18 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  setWithdrawMethod("bank");
-  applyTheme();
-  startTelegramPolling();
-  const savedSession = getSession();
-  if (savedSession && loadUsers()[savedSession]) openDashboard(savedSession);
-  else showAuthPage("loginPage");
+  (async () => {
+    setWithdrawMethod("bank");
+    applyTheme();
+    initFirebase();
+    subscribeFirebaseUsers();
+    const users = await pullUsersFromFirebase();
+    startTelegramPolling();
+    const savedSession = getSession();
+    if (savedSession && users[savedSession]) {
+      await openDashboard(savedSession);
+    } else {
+      showAuthPage("loginPage");
+    }
+  })();
 });
