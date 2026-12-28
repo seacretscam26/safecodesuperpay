@@ -6,6 +6,7 @@ document.addEventListener("DOMContentLoaded", () => {
     SESSION: "superpay_session_v1",
     THEME: "superpay_theme_v1",
   };
+  const SUPPORT_TICKET_KEY = "superpay_support_ticket_v1";
   const MERCHANT_UPI_ID = cfg.MERCHANT_UPI_ID || "ravi9956@fam";
   const QR_BY_AMOUNT = cfg.QR_BY_AMOUNT || {};
   const PRICE_TIERS = cfg.PRICE_TIERS || { all: [100], low: [100], high: [550] };
@@ -53,6 +54,14 @@ document.addEventListener("DOMContentLoaded", () => {
   let activePaymentOrder = null;
   let payCountdownInterval = null;
   let telegramPollTimer = null;
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
 
   function iconMarkup(id, cls = "ico-sm") {
     return `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
@@ -161,28 +170,33 @@ document.addEventListener("DOMContentLoaded", () => {
     return getConfiguredBots().length > 0;
   }
 
-  async function sendTelegramRequest(text, tag) {
+  async function sendTelegramRequest(text, tag, options = {}) {
     const bots = getConfiguredBots();
     if (!bots.length) return false;
-    const replyMarkup = {
-      inline_keyboard: [[
-        { text: "✅ Approve", callback_data: "approve_" + tag },
-        { text: "❌ Reject", callback_data: "reject_" + tag },
-      ]],
-    };
+    const includeButtons = options.withButtons !== false && Boolean(tag);
+    const replyMarkup = includeButtons
+      ? {
+          inline_keyboard: [[
+            { text: "✅ Approve", callback_data: "approve_" + tag },
+            { text: "❌ Reject", callback_data: "reject_" + tag },
+          ]],
+        }
+      : undefined;
+
     const results = await Promise.all(
       bots.map(async (bot) => {
         const url = `https://api.telegram.org/bot${bot.token}/sendMessage`;
         try {
+          const payload = {
+            chat_id: bot.chatId,
+            text,
+            parse_mode: "HTML",
+          };
+          if (replyMarkup) payload.reply_markup = replyMarkup;
           const res = await fetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              chat_id: bot.chatId,
-              text,
-              parse_mode: "HTML",
-              reply_markup: replyMarkup,
-            }),
+            body: JSON.stringify(payload),
           });
           const data = await res.json();
           return !!data.ok;
@@ -224,6 +238,35 @@ document.addEventListener("DOMContentLoaded", () => {
     return results.some(Boolean);
   }
 
+  async function sendTelegramSupportMedia(file, caption) {
+    const bots = getConfiguredBots();
+    if (!bots.length) return false;
+    const isVideo = file.type && file.type.startsWith("video/");
+    const endpoint = isVideo ? "sendVideo" : "sendPhoto";
+    const fieldName = isVideo ? "video" : "photo";
+
+    const results = await Promise.all(
+      bots.map(async (bot) => {
+        const url = `https://api.telegram.org/bot${bot.token}/${endpoint}`;
+        const formData = new FormData();
+        formData.append("chat_id", bot.chatId);
+        formData.append(fieldName, file);
+        if (caption) {
+          formData.append("caption", caption);
+          formData.append("parse_mode", "HTML");
+        }
+        try {
+          const res = await fetch(url, { method: "POST", body: formData });
+          const data = await res.json();
+          return !!data.ok;
+        } catch (_) {
+          return false;
+        }
+      })
+    );
+    return results.some(Boolean);
+  }
+
   async function sendWithdrawalToTelegram(reqId, mobile, username, detail, amount, method) {
     const text =
       `💸 <b>Withdrawal Request</b>\n\n` +
@@ -233,7 +276,7 @@ document.addEventListener("DOMContentLoaded", () => {
       `🏦 ${method}: <code>${detail}</code>\n` +
       `💰 ₹${amount}\n` +
       `🕒 ${new Date().toLocaleString("en-IN")}`;
-    return await sendTelegramRequest(text, "wd:" + reqId);
+    return await sendTelegramRequest(text, "wd:" + reqId, { withButtons: true });
   }
 
   async function sendDepositToTelegram(reqId, mobile, username, amount, utr, method, screenshotFile, orderCode) {
@@ -250,7 +293,22 @@ document.addEventListener("DOMContentLoaded", () => {
     if (screenshotFile) {
       return await sendTelegramPhoto(screenshotFile, caption, "dp:" + reqId);
     }
-    return await sendTelegramRequest(caption, "dp:" + reqId);
+    return await sendTelegramRequest(caption, "dp:" + reqId, { withButtons: true });
+  }
+
+  function loadSupportReplies(ticketId) {
+    try {
+      return JSON.parse(localStorage.getItem("superpay_sup_replies_" + ticketId) || "[]");
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveSupportReply(ticketId, msg) {
+    const list = loadSupportReplies(ticketId);
+    if (list.some((m) => String(m.id) === String(msg.id))) return;
+    list.push(msg);
+    localStorage.setItem("superpay_sup_replies_" + ticketId, JSON.stringify(list));
   }
 
   function startTelegramPolling() {
@@ -264,23 +322,45 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!bots.length) return;
     await Promise.all(
       bots.map(async (bot) => {
-        const offset = Number(localStorage.getItem(bot.offsetKey) || "0");
+        const offsetKey = bot.offsetKey || `superpay_tg_offset_${bot.chatId}`;
+        const offset = Number(localStorage.getItem(offsetKey) || "0");
         const url = `https://api.telegram.org/bot${bot.token}/getUpdates?offset=${offset}&timeout=2`;
         try {
           const res = await fetch(url);
           const data = await res.json();
           if (!data.ok || !Array.isArray(data.result)) return;
           for (const update of data.result) {
-            localStorage.setItem(bot.offsetKey, String(update.update_id + 1));
+            localStorage.setItem(offsetKey, String(update.update_id + 1));
+
             const cb = update.callback_query;
-            if (!cb || !cb.data) continue;
-            const parts = cb.data.split("_");
-            const action = parts[0];
-            const tag = parts.slice(1).join("_");
-            const [type, reqId] = tag.split(":");
-            if (!reqId) continue;
-            if (type === "wd") handleWithdrawalCallback(action, reqId, cb.id, bot.token);
-            else if (type === "dp") handleDepositCallback(action, reqId, cb.id, bot.token);
+            if (cb && cb.data) {
+              const parts = cb.data.split("_");
+              const action = parts[0];
+              const tag = parts.slice(1).join("_");
+              const [type, reqId] = tag.split(":");
+              if (!reqId) continue;
+              if (type === "wd") handleWithdrawalCallback(action, reqId, cb.id, bot.token);
+              else if (type === "dp") handleDepositCallback(action, reqId, cb.id, bot.token);
+              continue;
+            }
+
+            const msg = update.message;
+            if (msg && msg.text && !msg.from?.is_bot) {
+              const repliedText = msg.reply_to_message?.text || msg.reply_to_message?.caption || "";
+              const ticketMatch = repliedText.match(/SUP[A-Z0-9]+/) || msg.text.match(/SUP[A-Z0-9]+/);
+              const ticketId = ticketMatch ? ticketMatch[0] : localStorage.getItem(SUPPORT_TICKET_KEY);
+              if (ticketId) {
+                const cleanText = msg.text.replace(/^SUP[A-Z0-9]+\s*[:\-]\s*/i, "").trim();
+                if (cleanText) {
+                  saveSupportReply(ticketId, {
+                    id: msg.message_id,
+                    text: cleanText,
+                    time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+                  });
+                  renderSupportRepliesForActiveTicket();
+                }
+              }
+            }
           }
         } catch (_) {}
       })
@@ -373,6 +453,9 @@ document.addEventListener("DOMContentLoaded", () => {
       syncWalletUI();
       renderWithdrawalHistory();
       renderOrderHistory();
+    }
+    if (e.key && e.key.startsWith("superpay_sup_replies_")) {
+      renderSupportRepliesForActiveTicket();
     }
   });
 
@@ -1041,9 +1124,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const supportModal = document.getElementById("supportModal");
   const supportMsgs = document.getElementById("supportMessages");
-  function appendSupportMsg(text, isUser) {
+  const supportMediaInput = document.getElementById("supportMediaInput");
+  const supportMediaPreview = document.getElementById("supportMediaPreview");
+
+  function appendSupportMsg(text, isUser, replyId = null) {
+    if (!supportMsgs) return;
+    if (replyId && supportMsgs.querySelector(`[data-reply-id="${replyId}"]`)) return;
     const row = document.createElement("div");
     row.className = "chat-row" + (isUser ? " is-user" : "");
+    if (replyId) row.dataset.replyId = String(replyId);
     const time = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
     const bubble = document.createElement("div");
     bubble.className = "chat-bubble";
@@ -1056,47 +1145,87 @@ document.addEventListener("DOMContentLoaded", () => {
     supportMsgs.appendChild(row);
     supportMsgs.scrollTop = supportMsgs.scrollHeight;
   }
-  function escapeHtml(str) {
-    return String(str || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+
+  function renderSupportRepliesForActiveTicket() {
+    const ticketId = localStorage.getItem(SUPPORT_TICKET_KEY);
+    if (!ticketId) return;
+    const msgs = loadSupportReplies(ticketId);
+    for (const m of msgs) {
+      appendSupportMsg(m.text, false, m.id);
+    }
   }
 
-  document.getElementById("supportBtn").addEventListener("click", () => { supportModal.hidden = false; });
-  document.getElementById("supportCloseBtn").addEventListener("click", () => { supportModal.hidden = true; });
+  if (supportMediaInput && supportMediaPreview) {
+    supportMediaInput.addEventListener("change", () => {
+      const file = supportMediaInput.files && supportMediaInput.files[0];
+      if (file) {
+        supportMediaPreview.hidden = false;
+        supportMediaPreview.innerHTML = `<span>${escapeHtml(file.name.slice(0, 26))}</span><button type="button" id="clearSupportMedia">✕</button>`;
+        document.getElementById("clearSupportMedia")?.addEventListener("click", () => {
+          supportMediaInput.value = "";
+          supportMediaPreview.hidden = true;
+          supportMediaPreview.innerHTML = "";
+        });
+      } else {
+        supportMediaPreview.hidden = true;
+        supportMediaPreview.innerHTML = "";
+      }
+    });
+  }
+
+  document.getElementById("supportBtn").addEventListener("click", () => {
+    supportModal.hidden = false;
+    renderSupportRepliesForActiveTicket();
+  });
+  document.getElementById("supportCloseBtn").addEventListener("click", () => {
+    supportModal.hidden = true;
+  });
+
   document.getElementById("supportChatForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const input = document.getElementById("supportChatInput");
     const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
     const txt = input.value.trim();
-    if (!txt) return;
+    const file = supportMediaInput?.files && supportMediaInput.files[0];
 
-    appendSupportMsg(txt, true);
+    if (!txt && !file) return;
+
+    if (txt) appendSupportMsg(txt, true);
+    if (file) appendSupportMsg(`📎 ${file.name}`, true);
+
     input.value = "";
+    if (supportMediaInput) supportMediaInput.value = "";
+    if (supportMediaPreview) {
+      supportMediaPreview.hidden = true;
+      supportMediaPreview.innerHTML = "";
+    }
     if (submitBtn) submitBtn.disabled = true;
 
     const user = getActiveUser();
     const username = escapeHtml(user?.username || "Guest");
     const mobile = escapeHtml(activeUserMobile || user?.mobile || "Unknown");
     const safeTxt = escapeHtml(txt);
-    const ticketId = genId("SUP");
 
-    const tgMessage =
+    const ticketId = localStorage.getItem(SUPPORT_TICKET_KEY) || genId("SUP");
+    localStorage.setItem(SUPPORT_TICKET_KEY, ticketId);
+
+    const caption =
       `💬 <b>Support Chat</b>\n\n` +
       `🎫 Ticket: <code>${ticketId}</code>\n` +
       `👤 <b>User:</b> ${username} (+91 ${mobile})\n` +
-      `✉️ <b>Message:</b> ${safeTxt}\n` +
+      (safeTxt ? `✉️ <b>Message:</b> ${safeTxt}\n` : "") +
       `🕒 ${new Date().toLocaleString("en-IN")}`;
 
-    const sent = await sendTelegramRequest(tgMessage, "sup:" + ticketId);
+    const sent = file
+      ? await sendTelegramSupportMedia(file, caption)
+      : await sendTelegramRequest(caption, "sup:" + ticketId, { withButtons: false });
+
     if (submitBtn) submitBtn.disabled = false;
 
     if (sent) {
-      appendSupportMsg(`Message Telegram support par bhej diya gaya hai (Ticket: ${ticketId}).`, false);
+      appendSupportMsg(`Support ko bhej diya gaya hai (Ticket: ${ticketId}). Reply yahin aayega.`, false);
     } else {
-      appendSupportMsg("Telegram support abhi configured ya reachable nahi hai. Kripya thodi der baad try karein.", false);
+      appendSupportMsg("Send nahi ho paya. Bot token/chatId ya network check karein.", false);
     }
   });
 
