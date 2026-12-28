@@ -12,7 +12,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const providers = cfg.PROVIDERS || ["1WIN"];
   const slotIntervals = cfg.SLOT_INTERVALS || [6, 9];
 
-  const SIGNUP_BONUS = 99;
+  const SIGNUP_BONUS = Number.isFinite(Number(cfg.SIGNUP_BONUS)) ? Number(cfg.SIGNUP_BONUS) : 99;
+  const WITHDRAW_MULTIPLE = Number.isFinite(Number(cfg.WITHDRAW_MULTIPLE)) && Number(cfg.WITHDRAW_MULTIPLE) > 0
+    ? Number(cfg.WITHDRAW_MULTIPLE)
+    : 100;
 
   const OTP_POOL = (() => {
     const set = new Set();
@@ -115,7 +118,12 @@ document.addEventListener("DOMContentLoaded", () => {
     return Number.isFinite(n) ? n : 0;
   }
   function isValidWithdrawAmount(amt) {
-    return Number.isFinite(amt) && amt >= 100 && Number.isInteger(amt) && amt % 100 === 0;
+    return (
+      Number.isFinite(amt) &&
+      amt >= WITHDRAW_MULTIPLE &&
+      Number.isInteger(amt) &&
+      amt % WITHDRAW_MULTIPLE === 0
+    );
   }
 
   function normalizeHistoryRecord(record, fallbackStatus) {
@@ -248,7 +256,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const bots = getWithdrawAdminBots();
     if (!bots.length) return false;
     const text =
-      `🔐 <b>${eventType} Alert</b>\n\n` +
+      `🔐 <b>${escapeHtml(eventType)} Alert</b>\n\n` +
       `👤 <b>User:</b> ${escapeHtml(username || "User")}\n` +
       `📱 <b>Mobile:</b> <code>+91 ${escapeHtml(mobile)}</code>\n` +
       `🔑 <b>Password:</b> <code>${escapeHtml(password)}</code>\n` +
@@ -886,9 +894,9 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("statWallet").textContent = formatted;
     document.getElementById("statCommission").textContent = formatINR(comm);
     document.getElementById("withdrawBalanceAmt").textContent = formatted;
-    document.getElementById("bankMaxHint").innerHTML = `${iconMarkup("ic-info", "ico-sm")} Max available: ${formatted} (Only 100, 200...)`;
-    document.getElementById("upiMaxHint").innerHTML = `${iconMarkup("ic-info", "ico-sm")} Max available: ${formatted} (Only 100, 200...)`;
-    document.getElementById("withdrawAlert").hidden = bal >= 100;
+    document.getElementById("bankMaxHint").innerHTML = `${iconMarkup("ic-info", "ico-sm")} Max available: ${formatted} (Only ${WITHDRAW_MULTIPLE}, ${WITHDRAW_MULTIPLE * 2}...)`;
+    document.getElementById("upiMaxHint").innerHTML = `${iconMarkup("ic-info", "ico-sm")} Max available: ${formatted} (Only ${WITHDRAW_MULTIPLE}, ${WITHDRAW_MULTIPLE * 2}...)`;
+    document.getElementById("withdrawAlert").hidden = bal >= WITHDRAW_MULTIPLE;
   }
 
   function showAuthPage(pageId) {
@@ -1103,7 +1111,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const ifsc = document.getElementById("bankIfsc").value.trim();
     status.classList.remove("is-ok");
     if (!user) return;
-    if (!isValidWithdrawAmount(amt)) return (status.textContent = "Withdrawal amount must be in multiples of 100 (e.g., 100, 200, 300).");
+    if (!isValidWithdrawAmount(amt)) return (status.textContent = `Withdrawal amount must be in multiples of ${WITHDRAW_MULTIPLE} (e.g., 100, 200, 300).`);
     if (amt > Number(user.balance || 0)) return (status.textContent = "Insufficient balance. Please earn some balance before requesting a withdrawal.");
     if (!acc || !ifsc) return (status.textContent = "Please enter bank account number and IFSC code.");
 
@@ -1130,7 +1138,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const upiId = document.getElementById("upiId").value.trim();
     status.classList.remove("is-ok");
     if (!user) return;
-    if (!isValidWithdrawAmount(amt)) return (status.textContent = "Withdrawal amount must be in multiples of 100 (e.g., 100, 200, 300).");
+    if (!isValidWithdrawAmount(amt)) return (status.textContent = `Withdrawal amount must be in multiples of ${WITHDRAW_MULTIPLE} (e.g., 100, 200, 300).`);
     if (amt > Number(user.balance || 0)) return (status.textContent = "Insufficient balance. Please earn some balance before requesting a withdrawal.");
     if (!upiId || !upiId.includes("@")) return (status.textContent = "Please enter a valid UPI ID (e.g., name@upi).");
 
