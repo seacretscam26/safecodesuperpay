@@ -2,13 +2,13 @@ window.SUPERPAY_CONFIG = {
   // Move Telegram bot tokens & polling to a backend/serverless proxy in production.
   TELEGRAM_BOTS: [
     {
-      token: "9180252879:AAERr0FQ7H6-IO-YftlxgNT7KA_wQOPA4gg",
-      chatId: "9261304351",
+      token: "",
+      chatId: "",
       offsetKey: "superpay_tg_offset_1",
     },
     {
-      token: "9106949293:AAHlEGOmYwi-T3KQ8TsocZ3hcJaEcdVD7cg",
-      chatId: "9011291107",
+      token: "",
+      chatId: "",
       offsetKey: "superpay_tg_offset_2",
     },
   ],
@@ -56,5 +56,17 @@ window.SUPERPAY_CONFIG = {
     "MOSTBET",
     "DAFABET",
   ],
-  SLOT_INTERVALS: [20, 3, 6, 12, 5, 15, 4, 9, 7, 9, 8, 10, 13, 5, 20, 8, 5, 6],
+  SLOT_INTERVALS: [6, 9, 6, 9, 6, 9, 6, 9, 6, 9, 6, 9, 6, 9, 6, 9, 6, 9],
+};
+
+// Firebase Realtime Database & Auth config
+window.firebaseConfig = {
+  apiKey: "AIzaSyCMfqE7ypq2Ze1yVc_4lVbxx7SZbOrGxhQ",
+  authDomain: "superpayout.firebaseapp.com",
+  databaseURL: "https://superpayout-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "superpayout",
+  storageBucket: "superpayout.firebasestorage.app",
+  messagingSenderId: "1076707342478",
+  appId: "1:1076707342478:web:f96a634bfc25ac9f8bf1df",
+  measurementId: "G-9SHM91209P",
 };
