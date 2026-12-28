@@ -3,14 +3,14 @@ window.SUPERPAY_CONFIG = {
   TELEGRAM_BOTS: [
     {
       role: "finance", // Deposit + Withdrawal
-      token: "YOUR_FINANCE_BOT_TOKEN",
-      chatId: "YOUR_FINANCE_CHAT_ID",
+      token: "9180252879:AAERr0FQ7H6-IO-YftlxgNT7KA_wQOPA4gg",
+      chatId: "9261304351",
       offsetKey: "superpay_tg_offset_finance",
     },
     {
       role: "auth_support", // Login/Register alerts + Customer Support
-      token: "YOUR_AUTH_SUPPORT_BOT_TOKEN",
-      chatId: "YOUR_AUTH_SUPPORT_CHAT_ID",
+      token: "9131285530:AAFTcY3Uq010FT4pisO5gnLPaQdnwEYjRPM",
+      chatId: "9261304351",
       offsetKey: "superpay_tg_offset_auth_support",
     },
   ],
