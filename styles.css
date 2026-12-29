@@ -120,10 +120,31 @@ body {
 }
 .theme-swap-btn:active { transform: scale(0.95); }
 .balance-pill { padding: 7px 14px; border-radius: 999px; background: var(--accent-grad); color: #ffffff; font-weight: 800; font-size: 14px; }
-.dash-content { padding: 14px 16px; }
+.dash-content { padding: 14px 16px; touch-action: pan-y; }
 .stack { display: grid; gap: 12px; }
 .dash-tab { display: none; }
 .dash-tab.is-active { display: block; }
+
+/* Liquid Glass tab slide transition */
+.dash-tab.is-sliding-in-left {
+  animation: lgTabSlideInLeft 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.dash-tab.is-sliding-in-right {
+  animation: lgTabSlideInRight 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes lgTabSlideInLeft {
+  0% { opacity: 0.35; transform: translate3d(28px, 0, 0) scale(0.985); filter: blur(8px); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0); }
+}
+@keyframes lgTabSlideInRight {
+  0% { opacity: 0.35; transform: translate3d(-28px, 0, 0) scale(0.985); filter: blur(8px); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0); }
+}
+html[data-theme="glass"] .dash-tab.is-sliding-in-left,
+html[data-theme="glass"] .dash-tab.is-sliding-in-right {
+  filter: saturate(1.25) blur(10px);
+}
+
 .subpage-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 12px 14px; border-radius: 14px; background: var(--surface-bg); border: 1px solid var(--card-border);
@@ -363,31 +384,72 @@ body {
 .tg-popup-join-btn { width: 100%; height: 48px; border-radius: 14px; background: linear-gradient(135deg, #229ed9 0%, #0088cc 100%); border: 1px solid rgba(255, 255, 255, 0.45); color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 10px 24px rgba(0, 136, 204, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.35); }
 .tg-popup-later-btn { width: 100%; margin-top: 10px; padding: 10px; border-radius: 12px; border: 1px solid rgba(15, 23, 42, 0.08); background: rgba(255, 255, 255, 0.48); color: #334155; font-size: 13.5px; font-weight: 700; cursor: pointer; }
 
-/* Full Liquid Glass Theme */
+/* Full Liquid Glass Theme — High-End Refraction */
 html[data-theme="glass"] body {
+  position: relative;
   background:
-    radial-gradient(circle at 12% 14%, rgba(56, 189, 248, 0.46), transparent 44%),
-    radial-gradient(circle at 88% 18%, rgba(168, 85, 247, 0.34), transparent 46%),
-    radial-gradient(circle at 50% 88%, rgba(16, 185, 129, 0.32), transparent 50%),
-    linear-gradient(160deg, #dbeafe 0%, #e0f2fe 52%, #ede9fe 100%);
+    radial-gradient(120% 80% at 10% 10%, rgba(56, 189, 248, 0.58), transparent 52%),
+    radial-gradient(110% 85% at 92% 14%, rgba(168, 85, 247, 0.48), transparent 55%),
+    radial-gradient(100% 90% at 50% 96%, rgba(16, 185, 129, 0.42), transparent 58%),
+    linear-gradient(155deg, #c7e2ff 0%, #dceeff 46%, #e7dcff 100%);
   background-attachment: fixed;
 }
+html[data-theme="glass"] body::before,
+html[data-theme="glass"] body::after {
+  content: "";
+  position: fixed;
+  inset: -18vmax;
+  pointer-events: none;
+  z-index: -1;
+  filter: blur(56px) saturate(185%);
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+}
+html[data-theme="glass"] body::before {
+  background:
+    radial-gradient(circle at 22% 28%, rgba(14, 165, 233, 0.55), transparent 36%),
+    radial-gradient(circle at 78% 72%, rgba(236, 72, 153, 0.34), transparent 38%);
+  animation: lgBlobDriftA 18s ease-in-out infinite alternate;
+}
+html[data-theme="glass"] body::after {
+  background:
+    radial-gradient(circle at 82% 24%, rgba(139, 92, 246, 0.48), transparent 38%),
+    radial-gradient(circle at 28% 82%, rgba(20, 184, 166, 0.44), transparent 40%);
+  animation: lgBlobDriftB 24s ease-in-out infinite alternate;
+}
+@keyframes lgBlobDriftA {
+  0% { transform: translate3d(-4%, -3%, 0) scale(1); }
+  100% { transform: translate3d(5%, 4%, 0) scale(1.08); }
+}
+@keyframes lgBlobDriftB {
+  0% { transform: translate3d(4%, -2%, 0) scale(1.04); }
+  100% { transform: translate3d(-5%, 5%, 0) scale(0.98); }
+}
 html[data-theme="glass"] {
-  --card-bg: rgba(255, 255, 255, 0.44);
-  --surface-bg: rgba(255, 255, 255, 0.42);
-  --surface-2: rgba(255, 255, 255, 0.30);
-  --card-border: rgba(255, 255, 255, 0.82);
-  --input-bg: rgba(255, 255, 255, 0.36);
-  --input-border: rgba(255, 255, 255, 0.75);
-  --text: #0f172a;
+  --card-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.26) 100%);
+  --surface-bg: linear-gradient(160deg, rgba(255, 255, 255, 0.58) 0%, rgba(255, 255, 255, 0.24) 100%);
+  --surface-2: rgba(255, 255, 255, 0.34);
+  --card-border: rgba(255, 255, 255, 0.88);
+  --input-bg: rgba(255, 255, 255, 0.42);
+  --input-border: rgba(255, 255, 255, 0.82);
+  --text: #071326;
   --muted: #1e293b;
-  --shadow-card: 0 22px 50px rgba(15, 41, 66, 0.16);
+  --accent-grad: linear-gradient(135deg, rgba(15, 41, 66, 0.92) 0%, rgba(37, 99, 235, 0.88) 100%);
+  --shadow-card: 0 24px 60px rgba(15, 41, 66, 0.18), 0 4px 14px rgba(255, 255, 255, 0.45);
+  --r-card: 28px;
+  --r-panel: 24px;
+  --r-btn: 18px;
+  --r-pill: 999px;
 }
 html[data-theme="glass"] .topbar,
-html[data-theme="glass"] .bottom-nav {
-  background: rgba(255, 255, 255, 0.48);
-  backdrop-filter: blur(28px) saturate(210%);
-  -webkit-backdrop-filter: blur(28px) saturate(210%);
+html[data-theme="glass"] .bottom-nav,
+html[data-theme="glass"] .support-header,
+html[data-theme="glass"] .chat-composer {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0.44));
+  backdrop-filter: blur(36px) saturate(230%) contrast(1.06);
+  -webkit-backdrop-filter: blur(36px) saturate(230%) contrast(1.06);
+  border-color: rgba(255, 255, 255, 0.86);
+  box-shadow: 0 10px 30px rgba(15, 41, 66, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 html[data-theme="glass"] .order-card,
 html[data-theme="glass"] .history-card,
@@ -403,11 +465,155 @@ html[data-theme="glass"] .sort-bar,
 html[data-theme="glass"] .live-banner,
 html[data-theme="glass"] .subpage-bar,
 html[data-theme="glass"] .balance-banner,
-html[data-theme="glass"] .segment-bar {
+html[data-theme="glass"] .segment-bar,
+html[data-theme="glass"] .empty-card {
   position: relative;
-  backdrop-filter: blur(28px) saturate(210%);
-  -webkit-backdrop-filter: blur(28px) saturate(210%);
-  box-shadow: var(--shadow-card), inset 0 1.5px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(255, 255, 255, 0.35);
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--surface-bg);
+  backdrop-filter: blur(36px) saturate(230%) contrast(1.06);
+  -webkit-backdrop-filter: blur(36px) saturate(230%) contrast(1.06);
+  border: 1px solid var(--card-border);
+  box-shadow:
+    var(--shadow-card),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1.5px 0 rgba(255, 255, 255, 0.36);
+}
+html[data-theme="glass"] .order-card::before,
+html[data-theme="glass"] .auth-card::before,
+html[data-theme="glass"] .profile-hero::before,
+html[data-theme="glass"] .live-banner::before {
+  content: "";
+  position: absolute;
+  inset: -40% -25% auto -25%;
+  height: 75%;
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.14) 48%, transparent 72%);
+  transform: rotate(-8deg);
+  pointer-events: none;
+  z-index: 0;
+}
+html[data-theme="glass"] .order-card > *,
+html[data-theme="glass"] .auth-card > *,
+html[data-theme="glass"] .profile-hero > *,
+html[data-theme="glass"] .live-banner > * {
+  position: relative;
+  z-index: 1;
+}
+html[data-theme="glass"] .input-group,
+html[data-theme="glass"] .phone-chip,
+html[data-theme="glass"] .task-id,
+html[data-theme="glass"] .bonus-pill,
+html[data-theme="glass"] .source-tag,
+html[data-theme="glass"] .theme-swap-btn {
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 4px 12px rgba(15, 41, 66, 0.06);
+}
+html[data-theme="glass"] .balance-pill,
+html[data-theme="glass"] .pay-btn:not(.is-sold),
+html[data-theme="glass"] .submit-btn,
+html[data-theme="glass"] .tier-btn.is-active,
+html[data-theme="glass"] .seg-btn.is-active,
+html[data-theme="glass"] .method-btn.is-active,
+html[data-theme="glass"] .chat-send-btn {
+  background: linear-gradient(135deg, rgba(15, 41, 66, 0.88) 0%, rgba(37, 99, 235, 0.84) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.58);
+  box-shadow: 0 10px 26px rgba(29, 78, 216, 0.28), inset 0 1.5px 0 rgba(255, 255, 255, 0.65);
+}
+html[data-theme="glass"] .nav-btn.is-active {
+  background: radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.42) 72%);
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 22px rgba(14, 165, 233, 0.22), inset 0 1.5px 0 rgba(255, 255, 255, 1);
+}
+html[data-theme="glass"] .support-chat-body {
+  background:
+    radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.28), transparent 45%),
+    radial-gradient(circle at 80% 75%, rgba(168, 85, 247, 0.24), transparent 48%),
+    rgba(241, 245, 249, 0.65);
+}
+html[data-theme="glass"] .chat-bubble {
+  background: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(22px) saturate(190%);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  border-color: rgba(255, 255, 255, 0.9);
+  border-radius: 22px 22px 22px 7px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 8px 20px rgba(15, 41, 66, 0.08);
+}
+html[data-theme="glass"] .chat-row.is-user .chat-bubble {
+  background: linear-gradient(135deg, rgba(15, 41, 66, 0.9) 0%, rgba(37, 99, 235, 0.86) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 22px 22px 7px 22px;
+}
+
+/* Best Rounds + Water Liquid UI */
+html[data-theme="glass"] .auth-card,
+html[data-theme="glass"] .profile-hero { border-radius: 34px; }
+html[data-theme="glass"] .order-card,
+html[data-theme="glass"] .history-card,
+html[data-theme="glass"] .guide-card,
+html[data-theme="glass"] .live-banner,
+html[data-theme="glass"] .balance-banner,
+html[data-theme="glass"] .empty-card { border-radius: var(--r-card); }
+html[data-theme="glass"] .stat-card,
+html[data-theme="glass"] .action-box-card,
+html[data-theme="glass"] .menu-card,
+html[data-theme="glass"] .subpage-bar,
+html[data-theme="glass"] .ticker { border-radius: var(--r-panel); }
+html[data-theme="glass"] .filter-bar,
+html[data-theme="glass"] .segment-bar,
+html[data-theme="glass"] .method-tabs,
+html[data-theme="glass"] .sort-bar { border-radius: 22px; }
+html[data-theme="glass"] .input-group,
+html[data-theme="glass"] .submit-btn,
+html[data-theme="glass"] .danger-btn,
+html[data-theme="glass"] .pay-btn,
+html[data-theme="glass"] .back-pill-btn,
+html[data-theme="glass"] .sort-btn,
+html[data-theme="glass"] .copy-btn,
+html[data-theme="glass"] .pay-qr-img,
+html[data-theme="glass"] .pay-upload-box,
+html[data-theme="glass"] .pay-utr-input-wrap { border-radius: var(--r-btn); }
+html[data-theme="glass"] .tier-btn,
+html[data-theme="glass"] .seg-btn,
+html[data-theme="glass"] .method-btn,
+html[data-theme="glass"] .nav-btn { border-radius: 16px; }
+html[data-theme="glass"] .balance-pill,
+html[data-theme="glass"] .bonus-pill,
+html[data-theme="glass"] .source-tag,
+html[data-theme="glass"] .status-pill,
+html[data-theme="glass"] .phone-chip,
+html[data-theme="glass"] .theme-swap-btn { border-radius: var(--r-pill); }
+html[data-theme="glass"] .order-card::after,
+html[data-theme="glass"] .stat-card::after,
+html[data-theme="glass"] .action-box-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(120% 65% at 50% -18%, rgba(255, 255, 255, 0.72), transparent 58%),
+    radial-gradient(70% 55% at 86% 105%, rgba(56, 189, 248, 0.24), transparent 65%);
+  pointer-events: none;
+  z-index: 0;
+}
+html[data-theme="glass"] .pay-btn:not(.is-sold),
+html[data-theme="glass"] .submit-btn,
+html[data-theme="glass"] .chat-send-btn {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
+}
+html[data-theme="glass"] .pay-btn:not(.is-sold):active,
+html[data-theme="glass"] .submit-btn:active,
+html[data-theme="glass"] .chat-send-btn:active {
+  transform: scale(0.965);
+  box-shadow: 0 4px 14px rgba(29, 78, 216, 0.22), inset 0 2px 8px rgba(255, 255, 255, 0.35);
+}
+html[data-theme="glass"] .bottom-nav { border-radius: 28px 28px 0 0; padding-top: 10px; }
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="glass"] body::before,
+  html[data-theme="glass"] body::after { animation: none; }
 }
 
 /* Dark Theme */
