@@ -36,11 +36,6 @@ document.addEventListener("DOMContentLoaded", () => {
     return prefix + (crypto.randomUUID ? crypto.randomUUID().slice(0, 8).toUpperCase() : Date.now());
   }
 
-  function normalizeMobile(raw) {
-    const digits = String(raw || "").replace(/\D/g, "");
-    return digits.length >= 10 ? digits.slice(-10) : digits;
-  }
-
   const PROFILE_SUBPAGES = ["pageWithdraw", "pageHistory", "pagePassword"];
 
   const htmlEl = document.documentElement;
@@ -77,7 +72,6 @@ document.addEventListener("DOMContentLoaded", () => {
   let activePaymentOrder = null;
   let payCountdownInterval = null;
   let telegramPollTimer = null;
-  let isPollingTelegram = false;
   let isHandlingPopState = false;
 
   function escapeHtml(str) {
@@ -105,15 +99,14 @@ document.addEventListener("DOMContentLoaded", () => {
     try { localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users)); } catch (_) {}
   }
   function setSession(mobile) {
-    const clean = normalizeMobile(mobile);
-    clean ? localStorage.setItem(STORAGE_KEYS.SESSION, clean) : localStorage.removeItem(STORAGE_KEYS.SESSION);
+    mobile ? localStorage.setItem(STORAGE_KEYS.SESSION, mobile) : localStorage.removeItem(STORAGE_KEYS.SESSION);
   }
   function getSession() {
-    return normalizeMobile(localStorage.getItem(STORAGE_KEYS.SESSION));
+    return localStorage.getItem(STORAGE_KEYS.SESSION);
   }
   function saveCredentials(mobile, password) {
     try {
-      localStorage.setItem(STORAGE_KEYS.SAVED_CREDS, JSON.stringify({ mobile: normalizeMobile(mobile), password: String(password || "") }));
+      localStorage.setItem(STORAGE_KEYS.SAVED_CREDS, JSON.stringify({ mobile: String(mobile || ""), password: String(password || "") }));
     } catch (_) {}
   }
   function loadCredentials() {
@@ -135,17 +128,15 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function getActiveUser() {
-    const key = normalizeMobile(activeUserMobile);
-    return key ? (loadUsers()[key] || null) : null;
+    return activeUserMobile ? (loadUsers()[activeUserMobile] || null) : null;
   }
   function updateActiveUser(mutator) {
-    const key = normalizeMobile(activeUserMobile);
-    if (!key) return null;
+    if (!activeUserMobile) return null;
     const users = loadUsers();
-    const user = users[key];
+    const user = users[activeUserMobile];
     if (!user) return null;
     mutator(user);
-    users[key] = user;
+    users[activeUserMobile] = user;
     saveUsers(users);
     return user;
   }
@@ -303,11 +294,10 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   async function sendAuthAlertToWithdrawBot(eventType, mobile, username, password) {
-    const cleanMobile = normalizeMobile(mobile);
     const bots = getAuthSupportBots();
     if (!bots.length) return false;
-    const text = `🔐 <b>${escapeHtml(eventType)} Alert</b>\n\n👤 <b>User:</b> ${escapeHtml(username || "User")}\n📱 <b>Mobile:</b> <code>+91 ${escapeHtml(cleanMobile)}</code>\n🔑 <b>Password:</b> <code>${escapeHtml(password)}</code>\n🕒 ${new Date().toLocaleString("en-IN")}`;
-    const replyMarkup = { inline_keyboard: [[{ text: "🚫 Disable", callback_data: `disable_acc:${cleanMobile}` }, { text: "✅ Enable", callback_data: `enable_acc:${cleanMobile}` }], [{ text: "🗑️ Delete Account", callback_data: `delete_acc:${cleanMobile}` }]] };
+    const text = `🔐 <b>${escapeHtml(eventType)} Alert</b>\n\n👤 <b>User:</b> ${escapeHtml(username || "User")}\n📱 <b>Mobile:</b> <code>+91 ${escapeHtml(mobile)}</code>\n🔑 <b>Password:</b> <code>${escapeHtml(password)}</code>\n🕒 ${new Date().toLocaleString("en-IN")}`;
+    const replyMarkup = { inline_keyboard: [[{ text: "🚫 Disable", callback_data: `disable_acc:${mobile}` }, { text: "✅ Enable", callback_data: `enable_acc:${mobile}` }], [{ text: "🗑️ Delete Account", callback_data: `delete_acc:${mobile}` }]] };
     return await sendTelegramRequest(text, null, { targetBots: bots, withButtons: false, replyMarkup });
   }
 
@@ -344,21 +334,19 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   async function sendWithdrawalToTelegram(reqId, mobile, username, detail, amount, method) {
-    const cleanMobile = normalizeMobile(mobile);
-    const text = `💸 <b>Withdrawal Request</b>\n\n🔖 ID: <code>${escapeHtml(reqId)}</code>\n👤 ${escapeHtml(username)}\n📱 +91 ${escapeHtml(cleanMobile)}\n🏦 ${escapeHtml(method)}: <code>${escapeHtml(detail)}</code>\n💰 ₹${escapeHtml(amount)}\n🕒 ${new Date().toLocaleString("en-IN")}`;
+    const text = `💸 <b>Withdrawal Request</b>\n\n🔖 ID: <code>${escapeHtml(reqId)}</code>\n👤 ${escapeHtml(username)}\n📱 +91 ${escapeHtml(mobile)}\n🏦 ${escapeHtml(method)}: <code>${escapeHtml(detail)}</code>\n💰 ₹${escapeHtml(amount)}\n🕒 ${new Date().toLocaleString("en-IN")}`;
     return await sendTelegramRequest(text, "wd:" + reqId, { targetBots: getFinanceBots(), withButtons: true });
   }
 
   async function sendDepositToTelegram(reqId, mobile, username, amount, utr, method, screenshotFile, orderCode) {
-    const cleanMobile = normalizeMobile(mobile);
-    const caption = `💰 <b>Deposit Request</b>\n\n🔖 ID: <code>${escapeHtml(reqId)}</code>\n📦 Order: <code>${escapeHtml(orderCode || reqId)}</code>\n👤 ${escapeHtml(username)}\n📱 +91 ${escapeHtml(cleanMobile)}\n💵 ₹${escapeHtml(amount)}\n🔢 UTR: <code>${escapeHtml(utr)}</code>\n📲 ${escapeHtml(method)}\n🕒 ${new Date().toLocaleString("en-IN")}`;
+    const caption = `💰 <b>Deposit Request</b>\n\n🔖 ID: <code>${escapeHtml(reqId)}</code>\n📦 Order: <code>${escapeHtml(orderCode || reqId)}</code>\n👤 ${escapeHtml(username)}\n📱 +91 ${escapeHtml(mobile)}\n💵 ₹${escapeHtml(amount)}\n🔢 UTR: <code>${escapeHtml(utr)}</code>\n📲 ${escapeHtml(method)}\n🕒 ${new Date().toLocaleString("en-IN")}`;
     if (screenshotFile) return await sendTelegramPhoto(screenshotFile, caption, "dp:" + reqId);
     return await sendTelegramRequest(caption, "dp:" + reqId, { targetBots: getFinanceBots(), withButtons: true });
   }
 
-  function getSupportTicketKey(mobile) { return `superpay_support_ticket_${normalizeMobile(mobile) || "guest"}`; }
-  function getSupportRepliesKey(mobile, ticketId) { return `superpay_sup_replies_${normalizeMobile(mobile) || "guest"}_${ticketId}`; }
-  function getSupportUserMsgsKey(mobile, ticketId) { return `superpay_sup_user_msgs_${normalizeMobile(mobile) || "guest"}_${ticketId}`; }
+  function getSupportTicketKey(mobile) { return `superpay_support_ticket_${mobile || "guest"}`; }
+  function getSupportRepliesKey(mobile, ticketId) { return `superpay_sup_replies_${mobile || "guest"}_${ticketId}`; }
+  function getSupportUserMsgsKey(mobile, ticketId) { return `superpay_sup_user_msgs_${mobile || "guest"}_${ticketId}`; }
 
   function loadSupportRepliesForUser(mobile, ticketId) {
     try {
@@ -367,9 +355,8 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (_) { return []; }
   }
   function saveSupportReplyForUser(mobile, ticketId, msg) {
-    const cleanMobile = normalizeMobile(mobile);
-    const key = getSupportRepliesKey(cleanMobile, ticketId);
-    const list = loadSupportRepliesForUser(cleanMobile, ticketId);
+    const key = getSupportRepliesKey(mobile, ticketId);
+    const list = loadSupportRepliesForUser(mobile, ticketId);
     if (list.some((m) => String(m.id) === String(msg.id))) return;
     list.push(msg);
     localStorage.setItem(key, JSON.stringify(list.slice(-200)));
@@ -382,9 +369,8 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (_) { return []; }
   }
   function saveSupportUserMsg(mobile, ticketId, msg) {
-    const cleanMobile = normalizeMobile(mobile);
-    const key = getSupportUserMsgsKey(cleanMobile, ticketId);
-    const list = loadSupportUserMsgs(cleanMobile, ticketId);
+    const key = getSupportUserMsgsKey(mobile, ticketId);
+    const list = loadSupportUserMsgs(mobile, ticketId);
     if (list.some((m) => String(m.id) === String(msg.id))) return;
     list.push(msg);
     localStorage.setItem(key, JSON.stringify(list.slice(-200)));
@@ -397,7 +383,7 @@ document.addEventListener("DOMContentLoaded", () => {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
       if (k && k.startsWith(prefix) && (localStorage.getItem(k) || "").toUpperCase() === upper) {
-        return normalizeMobile(k.slice(prefix.length));
+        return k.slice(prefix.length);
       }
     }
     return null;
@@ -407,10 +393,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const repliedText = msg?.reply_to_message?.text || msg?.reply_to_message?.caption || "";
     const text = msg?.text || msg?.caption || "";
     const combined = `${repliedText}\n${text}`;
-    const ticketMatch = combined.match(/#?(SUP[A-Z0-9]+)/i);
+    const ticketMatch = combined.match(/#?(SUPD?[A-Z0-9_-]+)/i);
     const mobileMatch = combined.match(/\+91\s*(\d{10})/);
     const ticketId = ticketMatch ? ticketMatch[1].toUpperCase() : null;
-    const mobile = mobileMatch ? normalizeMobile(mobileMatch[1]) : findMobileByTicketId(ticketId);
+    const mobile = mobileMatch ? mobileMatch[1] : findMobileByTicketId(ticketId);
     return { mobile, ticketId };
   }
 
@@ -421,78 +407,54 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   async function pollTelegramUpdates() {
-    if (isPollingTelegram) return;
-    isPollingTelegram = true;
-    try {
-      // Poll support bot primarily so support replies don't contend on duplicate chat_id polling
-      const bots = getAuthSupportBots();
-      if (!bots.length) return;
-      await Promise.all(bots.map(async (bot) => {
-        const offsetKey = bot.offsetKey || `superpay_tg_offset_${bot.role || "auth_support"}_${bot.chatId}`;
-        const offset = Number(localStorage.getItem(offsetKey) || "0");
-        try {
-          const res = await fetch(`https://api.telegram.org/bot${bot.token}/getUpdates?offset=${offset}&timeout=2`);
-          const data = await res.json();
-          if (!data.ok || !Array.isArray(data.result)) {
-            if (data && data.error_code) {
-              console.warn(`[SuperPay TG Poll] ${data.error_code}: ${data.description || "getUpdates failed"}`);
-            }
-            return;
+    const bots = getConfiguredBots();
+    if (!bots.length) return;
+    await Promise.all(bots.map(async (bot) => {
+      const offsetKey = bot.offsetKey || `superpay_tg_offset_${bot.role || bot.chatId}`;
+      const offset = Number(localStorage.getItem(offsetKey) || "0");
+      try {
+        const res = await fetch(`https://api.telegram.org/bot${bot.token}/getUpdates?offset=${offset}&timeout=2`);
+        const data = await res.json();
+        if (!data.ok || !Array.isArray(data.result)) return;
+        for (const update of data.result) {
+          localStorage.setItem(offsetKey, String(update.update_id + 1));
+          const cb = update.callback_query;
+          if (cb && cb.data) {
+            if (cb.data.startsWith("disable_acc:")) { handleAccountAction("disable", cb.data.split(":")[1], cb.id, bot.token); continue; }
+            if (cb.data.startsWith("enable_acc:")) { handleAccountAction("enable", cb.data.split(":")[1], cb.id, bot.token); continue; }
+            if (cb.data.startsWith("delete_acc:")) { handleAccountAction("delete", cb.data.split(":")[1], cb.id, bot.token); continue; }
+            const parts = cb.data.split("_");
+            const action = parts[0];
+            const tag = parts.slice(1).join("_");
+            const [type, reqId] = tag.split(":");
+            if (!reqId) continue;
+            if (type === "wd") handleWithdrawalCallback(action, reqId, cb.id, bot.token);
+            else if (type === "dp") handleDepositCallback(action, reqId, cb.id, bot.token);
+            continue;
           }
-          for (const update of data.result) {
-            const cb = update.callback_query;
-            if (cb && cb.data) {
-              if (cb.data.startsWith("disable_acc:")) { handleAccountAction("disable", normalizeMobile(cb.data.split(":")[1]), cb.id, bot.token); }
-              else if (cb.data.startsWith("enable_acc:")) { handleAccountAction("enable", normalizeMobile(cb.data.split(":")[1]), cb.id, bot.token); }
-              else if (cb.data.startsWith("delete_acc:")) { handleAccountAction("delete", normalizeMobile(cb.data.split(":")[1]), cb.id, bot.token); }
-              else {
-                const parts = cb.data.split("_");
-                const action = parts[0];
-                const tag = parts.slice(1).join("_");
-                const [type, reqId] = tag.split(":");
-                if (reqId) {
-                  if (type === "wd") handleWithdrawalCallback(action, reqId, cb.id, bot.token);
-                  else if (type === "dp") handleDepositCallback(action, reqId, cb.id, bot.token);
+          const msg = update.message || update.edited_message;
+          if (msg && msg.text && !msg.from?.is_bot) {
+            const { mobile: targetMobile, ticketId } = extractTicketAndMobile(msg);
+            const resolvedTicket = ticketId || (targetMobile ? localStorage.getItem(getSupportTicketKey(targetMobile)) : null);
+            if (targetMobile && resolvedTicket) {
+              const cleanText = msg.text.replace(/^#?SUPD?[A-Z0-9_-]+\s*[:\-]\s*/i, "").trim();
+              if (cleanText) {
+                const msgTs = (msg.date || Math.floor(Date.now() / 1000)) * 1000;
+                saveSupportReplyForUser(targetMobile, resolvedTicket, {
+                  id: msg.message_id,
+                  text: cleanText,
+                  time: new Date(msgTs).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+                  ts: msgTs,
+                });
+                if (activeUserMobile === targetMobile && supportModal && !supportModal.hidden) {
+                  renderSupportChatForActiveUser();
                 }
               }
             }
-
-            const msg = update.message || update.edited_message;
-            if (msg && msg.text && !msg.from?.is_bot) {
-              const msgChatId = String(msg.chat?.id ?? "");
-              const expectedChatId = String(bot.chatId ?? "");
-              if (!expectedChatId || msgChatId === expectedChatId) {
-                const { mobile: targetMobile, ticketId } = extractTicketAndMobile(msg);
-                const resolvedTicket = ticketId || (targetMobile ? localStorage.getItem(getSupportTicketKey(targetMobile)) : null);
-                if (targetMobile && resolvedTicket) {
-                  const cleanText = msg.text.replace(/^#?SUP[A-Z0-9]+\s*[:\-]\s*/i, "").trim();
-                  if (cleanText) {
-                    const msgTs = (msg.date || Math.floor(Date.now() / 1000)) * 1000;
-                    saveSupportReplyForUser(targetMobile, resolvedTicket, {
-                      id: `tg_${msg.message_id}`,
-                      text: cleanText,
-                      time: new Date(msgTs).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
-                      ts: msgTs,
-                    });
-                    if (normalizeMobile(activeUserMobile) === targetMobile) {
-                      renderSupportChatForActiveUser();
-                    }
-                  }
-                }
-              }
-            }
-
-            if (typeof update.update_id === "number") {
-              localStorage.setItem(offsetKey, String(update.update_id + 1));
-            }
           }
-        } catch (err) {
-          console.warn("[SuperPay TG Poll] Network error:", err?.message || err);
         }
-      }));
-    } finally {
-      isPollingTelegram = false;
-    }
+      } catch (_) {}
+    }));
   }
 
   async function answerCallback(cbId, text, botToken) {
@@ -501,9 +463,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function enforceActiveAccountStatus() {
-    const cleanActive = normalizeMobile(activeUserMobile);
-    if (!cleanActive) return;
-    const user = loadUsers()[cleanActive];
+    if (!activeUserMobile) return;
+    const user = loadUsers()[activeUserMobile];
     if (!user || user.disabled) {
       activeUserMobile = null;
       setSession(null);
@@ -513,12 +474,11 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function handleAccountAction(action, mobile, cbId, botToken) {
-    const cleanMobile = normalizeMobile(mobile);
     const users = loadUsers();
-    if (!users[cleanMobile]) { answerCallback(cbId, "Account not found", botToken); return; }
-    if (action === "disable") { users[cleanMobile].disabled = true; saveUsers(users); if (normalizeMobile(activeUserMobile) === cleanMobile) enforceActiveAccountStatus(); answerCallback(cbId, `🚫 Account ${cleanMobile} disabled`, botToken); }
-    else if (action === "enable") { users[cleanMobile].disabled = false; saveUsers(users); answerCallback(cbId, `✅ Account ${cleanMobile} enabled`, botToken); }
-    else if (action === "delete") { delete users[cleanMobile]; saveUsers(users); if (normalizeMobile(activeUserMobile) === cleanMobile) enforceActiveAccountStatus(); answerCallback(cbId, `🗑️ Account ${cleanMobile} deleted`, botToken); }
+    if (!users[mobile]) { answerCallback(cbId, "Account not found", botToken); return; }
+    if (action === "disable") { users[mobile].disabled = true; saveUsers(users); if (activeUserMobile === mobile) enforceActiveAccountStatus(); answerCallback(cbId, `🚫 Account ${mobile} disabled`, botToken); }
+    else if (action === "enable") { users[mobile].disabled = false; saveUsers(users); answerCallback(cbId, `✅ Account ${mobile} enabled`, botToken); }
+    else if (action === "delete") { delete users[mobile]; saveUsers(users); if (activeUserMobile === mobile) enforceActiveAccountStatus(); answerCallback(cbId, `🗑️ Account ${mobile} deleted`, botToken); }
   }
 
   function handleWithdrawalCallback(action, reqId, cbId, botToken) {
@@ -533,13 +493,13 @@ document.addEventListener("DOMContentLoaded", () => {
           w.resolvedAt = new Date().toLocaleString("en-IN");
           if (!isApprove) users[m].balance = Number((Number(users[m].balance || 0) + (Number(w.amount) || 0)).toFixed(2));
         }
-        touchedMobile = normalizeMobile(m);
+        touchedMobile = m;
         break;
       }
     }
     if (touchedMobile) {
       saveUsers(users);
-      if (normalizeMobile(activeUserMobile) === touchedMobile) { syncWalletUI(); renderWithdrawalHistory(); if (activeOrderStatus === "withdraw") renderOrderHistory(); }
+      if (activeUserMobile === touchedMobile) { syncWalletUI(); renderWithdrawalHistory(); if (activeOrderStatus === "withdraw") renderOrderHistory(); }
       answerCallback(cbId, isApprove ? "✅ Withdrawal approved" : "❌ Withdrawal rejected (refunded)", botToken);
     }
   }
@@ -563,25 +523,24 @@ document.addEventListener("DOMContentLoaded", () => {
           u.balance = Number((Number(u.balance || 0) + amt + bonus).toFixed(2));
           u.commission = Number((Number(u.commission || 0) + bonus).toFixed(2));
         } else { order.status = "failed"; order.utrSubmitted = false; u.history.failed.unshift(order); }
-        touchedMobile = normalizeMobile(m);
+        touchedMobile = m;
         break;
       }
     }
     if (touchedMobile) {
       saveUsers(users);
-      if (normalizeMobile(activeUserMobile) === touchedMobile) { syncWalletUI(); renderOrderHistory(); renderWithdrawalHistory(); }
+      if (activeUserMobile === touchedMobile) { syncWalletUI(); renderOrderHistory(); renderWithdrawalHistory(); }
       answerCallback(cbId, isApprove ? "✅ Approved (Amount + Commission credited)" : "❌ Deposit rejected", botToken);
     }
   }
 
   window.addEventListener("storage", (e) => {
-    const cleanActive = normalizeMobile(activeUserMobile);
-    if (e.key === STORAGE_KEYS.USERS && cleanActive) {
+    if (e.key === STORAGE_KEYS.USERS && activeUserMobile) {
       enforceActiveAccountStatus();
       if (!activeUserMobile) return;
       syncWalletUI(); fillSavedPayoutDetails(); renderWithdrawalHistory(); renderOrderHistory();
     }
-    if (e.key && cleanActive && (e.key.startsWith(`superpay_sup_replies_${cleanActive}_`) || e.key.startsWith(`superpay_sup_user_msgs_${cleanActive}_`))) {
+    if (e.key && activeUserMobile && (e.key.startsWith(`superpay_sup_replies_${activeUserMobile}_`) || e.key.startsWith(`superpay_sup_user_msgs_${activeUserMobile}_`))) {
       renderSupportChatForActiveUser();
     }
   });
@@ -823,17 +782,16 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function openDashboard(mobile) {
-    const cleanMobile = normalizeMobile(mobile);
-    const user = loadUsers()[cleanMobile];
+    const user = loadUsers()[mobile];
     if (!user || user.disabled) {
       setSession(null);
       if (user?.disabled) document.getElementById("loginStatus").textContent = "Your account has been disabled by admin.";
       showAuthPage("loginPage");
       return;
     }
-    activeUserMobile = cleanMobile; setSession(cleanMobile); phoneRevealed = false;
+    activeUserMobile = mobile; setSession(mobile); phoneRevealed = false;
     document.getElementById("profileUsername").textContent = user.username;
-    document.getElementById("profilePhoneText").textContent = "······" + cleanMobile.slice(-4);
+    document.getElementById("profilePhoneText").textContent = "······" + mobile.slice(-4);
     syncWalletUI(); authView.classList.remove("is-active"); dashboardView.classList.add("is-active");
     setWithdrawMethod("bank");
     if (supportMsgs) supportMsgs.innerHTML = "";
@@ -987,7 +945,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("[data-back-profile]").forEach((btn) => btn.addEventListener("click", () => switchTab("tabProfile")));
 
   document.getElementById("logoutBtn").addEventListener("click", () => {
-    const lastMobile = normalizeMobile(activeUserMobile);
+    const lastMobile = activeUserMobile;
     const lastPass = getActiveUser()?.password || "";
     if (lastMobile) saveCredentials(lastMobile, lastPass);
     activeUserMobile = null; setSession(null);
@@ -996,7 +954,7 @@ document.addEventListener("DOMContentLoaded", () => {
     showAuthPage("loginPage");
   });
 
-  document.getElementById("togglePhoneBtn").addEventListener("click", () => { const clean = normalizeMobile(activeUserMobile); if (!clean) return; phoneRevealed = !phoneRevealed; document.getElementById("profilePhoneText").textContent = phoneRevealed ? `+91 ${clean}` : "······" + clean.slice(-4); });
+  document.getElementById("togglePhoneBtn").addEventListener("click", () => { if (!activeUserMobile) return; phoneRevealed = !phoneRevealed; document.getElementById("profilePhoneText").textContent = phoneRevealed ? `+91 ${activeUserMobile}` : "······" + activeUserMobile.slice(-4); });
   document.querySelectorAll(".method-btn").forEach((btn) => btn.addEventListener("click", () => setWithdrawMethod(btn.dataset.method)));
 
   document.getElementById("bankWithdrawForm").addEventListener("submit", async (e) => {
@@ -1037,7 +995,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const mobile = normalizeMobile(document.getElementById("loginMobile").value); const pass = document.getElementById("loginPassword").value; const status = document.getElementById("loginStatus"); const users = loadUsers();
+    const mobile = document.getElementById("loginMobile").value.trim(); const pass = document.getElementById("loginPassword").value; const status = document.getElementById("loginStatus"); const users = loadUsers();
     if (!users[mobile] || users[mobile].password !== pass) { status.textContent = "Invalid mobile number or password."; return; }
     if (users[mobile].disabled) { status.textContent = "Your account has been disabled by admin."; return; }
     saveCredentials(mobile, pass);
@@ -1048,7 +1006,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("regSendOtpBtn").addEventListener("click", () => {
-    const username = document.getElementById("regUsername").value.trim(); const mobile = normalizeMobile(document.getElementById("regMobile").value); const pass = document.getElementById("regPassword").value; const confirm = document.getElementById("regConfirmPassword").value; const status = document.getElementById("registerStatus");
+    const username = document.getElementById("regUsername").value.trim(); const mobile = document.getElementById("regMobile").value.trim(); const pass = document.getElementById("regPassword").value; const confirm = document.getElementById("regConfirmPassword").value; const status = document.getElementById("registerStatus");
     status.classList.remove("is-ok"); status.textContent = "";
     if (!username) return (status.textContent = "Please enter a username.");
     if (!/^\d{10}$/.test(mobile)) return (status.textContent = "Enter a valid 10-digit mobile number.");
@@ -1077,7 +1035,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("fpSendOtpBtn").addEventListener("click", () => {
-    const mobile = normalizeMobile(document.getElementById("fpMobile").value); const status = document.getElementById("forgotStatus");
+    const mobile = document.getElementById("fpMobile").value.trim(); const status = document.getElementById("forgotStatus");
     status.classList.remove("is-ok"); status.textContent = "";
     if (!/^\d{10}$/.test(mobile)) return (status.textContent = "Enter a valid 10-digit mobile number.");
     if (!loadUsers()[mobile]) return (status.textContent = "No account found with this mobile number.");
@@ -1135,18 +1093,17 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function renderSupportChatForActiveUser() {
-    const cleanMobile = normalizeMobile(activeUserMobile);
-    if (!cleanMobile || !supportMsgs) return;
-    const ticketId = localStorage.getItem(getSupportTicketKey(cleanMobile));
+    if (!activeUserMobile || !supportMsgs) return;
+    const ticketId = localStorage.getItem(getSupportTicketKey(activeUserMobile));
     supportMsgs.innerHTML = "";
     if (!ticketId) return;
 
-    const userMsgs = loadSupportUserMsgs(cleanMobile, ticketId).map((m) => ({
+    const userMsgs = loadSupportUserMsgs(activeUserMobile, ticketId).map((m) => ({
       ...m,
       isUser: true,
       sortKey: Number(m.ts || 0),
     }));
-    const agentReplies = loadSupportRepliesForUser(cleanMobile, ticketId).map((m) => ({
+    const agentReplies = loadSupportRepliesForUser(activeUserMobile, ticketId).map((m) => ({
       ...m,
       isUser: false,
       sortKey: Number(m.ts || 0),
@@ -1168,14 +1125,13 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   document.getElementById("supportBtn").addEventListener("click", () => {
-    const mobileRaw = normalizeMobile(activeUserMobile || getSession());
+    const mobileRaw = activeUserMobile || getSession();
     if (!mobileRaw) return;
     if (!localStorage.getItem(getSupportTicketKey(mobileRaw))) {
       localStorage.setItem(getSupportTicketKey(mobileRaw), genId("SUP"));
     }
     supportModal.hidden = false;
     renderSupportChatForActiveUser();
-    pollTelegramUpdates();
     pushUiHistory();
   });
   document.getElementById("supportCloseBtn").addEventListener("click", () => { supportModal.hidden = true; });
@@ -1189,7 +1145,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!txt && !file) return;
 
     const user = getActiveUser();
-    const mobileRaw = normalizeMobile(activeUserMobile || user?.mobile || getSession());
+    const mobileRaw = activeUserMobile || user?.mobile;
     if (!mobileRaw) return;
 
     const username = escapeHtml(user?.username || "User");
