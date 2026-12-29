@@ -345,8 +345,53 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function getSupportTicketKey(mobile) { return `superpay_support_ticket_${mobile || "guest"}`; }
+  function getSupportTicketHistoryKey(mobile) { return `superpay_sup_tickets_${mobile || "guest"}`; }
   function getSupportRepliesKey(mobile, ticketId) { return `superpay_sup_replies_${mobile || "guest"}_${ticketId}`; }
   function getSupportUserMsgsKey(mobile, ticketId) { return `superpay_sup_user_msgs_${mobile || "guest"}_${ticketId}`; }
+
+  function loadSupportTickets(mobile) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(getSupportTicketHistoryKey(mobile)) || "[]");
+      return Array.isArray(raw) ? raw : [];
+    } catch (_) { return []; }
+  }
+
+  function saveSupportTicketEntry(mobile, ticketId, meta = {}) {
+    if (!mobile || !ticketId) return;
+    const upper = String(ticketId).toUpperCase();
+    const key = getSupportTicketHistoryKey(mobile);
+    const list = loadSupportTickets(mobile);
+    if (!list.some((t) => String(t.ticketId).toUpperCase() === upper)) {
+      list.push({ ticketId: upper, mobile: String(mobile), createdAt: Date.now(), ...meta });
+      localStorage.setItem(key, JSON.stringify(list.slice(-200)));
+    }
+    localStorage.setItem(getSupportTicketKey(mobile), upper);
+  }
+
+  function findTicketOwnerByTicketId(ticketId) {
+    if (!ticketId) return null;
+    const upper = String(ticketId).toUpperCase();
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (k.startsWith("superpay_sup_tickets_")) {
+        const mobile = k.slice("superpay_sup_tickets_".length);
+        try {
+          const list = JSON.parse(localStorage.getItem(k) || "[]");
+          if (Array.isArray(list) && list.some((t) => String(t.ticketId).toUpperCase() === upper)) {
+            return { mobile, ticketId: upper };
+          }
+        } catch (_) {}
+      }
+      if (k.startsWith("superpay_support_ticket_")) {
+        const mobile = k.slice("superpay_support_ticket_".length);
+        if ((localStorage.getItem(k) || "").toUpperCase() === upper) {
+          return { mobile, ticketId: upper };
+        }
+      }
+    }
+    return null;
+  }
 
   function loadSupportRepliesForUser(mobile, ticketId) {
     try {
@@ -376,27 +421,15 @@ document.addEventListener("DOMContentLoaded", () => {
     localStorage.setItem(key, JSON.stringify(list.slice(-200)));
   }
 
-  function findMobileByTicketId(ticketId) {
-    if (!ticketId) return null;
-    const upper = String(ticketId).toUpperCase();
-    const prefix = "superpay_support_ticket_";
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith(prefix) && (localStorage.getItem(k) || "").toUpperCase() === upper) {
-        return k.slice(prefix.length);
-      }
-    }
-    return null;
-  }
-
   function extractTicketAndMobile(msg) {
     const repliedText = msg?.reply_to_message?.text || msg?.reply_to_message?.caption || "";
     const text = msg?.text || msg?.caption || "";
     const combined = `${repliedText}\n${text}`;
-    const ticketMatch = combined.match(/#?(SUPD?[A-Z0-9_-]+)/i);
+    const ticketMatch = combined.match(/#?(SUP[A-Z0-9]+)/i);
     const mobileMatch = combined.match(/\+91\s*(\d{10})/);
     const ticketId = ticketMatch ? ticketMatch[1].toUpperCase() : null;
-    const mobile = mobileMatch ? mobileMatch[1] : findMobileByTicketId(ticketId);
+    const owner = ticketId ? findTicketOwnerByTicketId(ticketId) : null;
+    const mobile = mobileMatch ? mobileMatch[1] : (owner ? owner.mobile : null);
     return { mobile, ticketId };
   }
 
@@ -410,12 +443,17 @@ document.addEventListener("DOMContentLoaded", () => {
     const bots = getConfiguredBots();
     if (!bots.length) return;
     await Promise.all(bots.map(async (bot) => {
-      const offsetKey = bot.offsetKey || `superpay_tg_offset_${bot.role || bot.chatId}`;
+      const offsetKey = `superpay_tg_offset_${bot.role || "bot"}_${bot.chatId}`;
       const offset = Number(localStorage.getItem(offsetKey) || "0");
       try {
-        const res = await fetch(`https://api.telegram.org/bot${bot.token}/getUpdates?offset=${offset}&timeout=2`);
+        const url = `https://api.telegram.org/bot${bot.token}/getUpdates?offset=${offset}&timeout=2&allowed_updates=${encodeURIComponent(JSON.stringify(["message", "callback_query"]))}`;
+        const res = await fetch(url);
         const data = await res.json();
-        if (!data.ok || !Array.isArray(data.result)) return;
+        if (!data.ok) {
+          console.warn("[TG getUpdates failed]", bot.role, data.error_code, data.description);
+          return;
+        }
+        if (!Array.isArray(data.result) || !data.result.length) return;
         for (const update of data.result) {
           localStorage.setItem(offsetKey, String(update.update_id + 1));
           const cb = update.callback_query;
@@ -432,28 +470,32 @@ document.addEventListener("DOMContentLoaded", () => {
             else if (type === "dp") handleDepositCallback(action, reqId, cb.id, bot.token);
             continue;
           }
-          const msg = update.message || update.edited_message;
+          const msg = update.message;
           if (msg && msg.text && !msg.from?.is_bot) {
             const { mobile: targetMobile, ticketId } = extractTicketAndMobile(msg);
-            const resolvedTicket = ticketId || (targetMobile ? localStorage.getItem(getSupportTicketKey(targetMobile)) : null);
-            if (targetMobile && resolvedTicket) {
-              const cleanText = msg.text.replace(/^#?SUPD?[A-Z0-9_-]+\s*[:\-]\s*/i, "").trim();
+            const resolvedMobile = targetMobile || activeUserMobile || getSession();
+            const resolvedTicket = ticketId || (resolvedMobile ? localStorage.getItem(getSupportTicketKey(resolvedMobile)) : null);
+            if (resolvedMobile && resolvedTicket) {
+              saveSupportTicketEntry(resolvedMobile, resolvedTicket);
+              const cleanText = msg.text.replace(/^#?SUP[A-Z0-9]+\s*[:\-]\s*/i, "").trim();
               if (cleanText) {
                 const msgTs = (msg.date || Math.floor(Date.now() / 1000)) * 1000;
-                saveSupportReplyForUser(targetMobile, resolvedTicket, {
-                  id: msg.message_id,
+                saveSupportReplyForUser(resolvedMobile, resolvedTicket, {
+                  id: `${bot.chatId || "bot"}_${msg.message_id}`,
                   text: cleanText,
                   time: new Date(msgTs).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
                   ts: msgTs,
                 });
-                if (activeUserMobile === targetMobile && supportModal && !supportModal.hidden) {
+                if (activeUserMobile === resolvedMobile && supportModal && !supportModal.hidden) {
                   renderSupportChatForActiveUser();
                 }
               }
             }
           }
         }
-      } catch (_) {}
+      } catch (err) {
+        console.warn("[TG polling error]", err);
+      }
     }));
   }
 
@@ -878,59 +920,35 @@ document.addEventListener("DOMContentLoaded", () => {
       return activeEl ? activeEl.id : activeTabId;
     };
 
-    contentEl.addEventListener(
-      "touchstart",
-      (e) => {
-        if (!dashboardView?.classList.contains("is-active") || e.touches.length !== 1) {
-          tracking = false;
-          return;
-        }
-        const target = e.target;
-        if (
-          target &&
-          target.closest(
-            "#paymentModal:not([hidden]), #supportModal:not([hidden]), #tgPopupModal:not([hidden]), .ticker, input, textarea, select, button"
-          )
-        ) {
-          tracking = false;
-          return;
-        }
-        const t = e.touches[0];
-        startX = t.clientX;
-        startY = t.clientY;
-        tracking = true;
-      },
-      { passive: true }
-    );
+    contentEl.addEventListener("touchstart", (e) => {
+      if (!dashboardView?.classList.contains("is-active") || e.touches.length !== 1) { tracking = false; return; }
+      const target = e.target;
+      if (target && target.closest("#paymentModal:not([hidden]), #supportModal:not([hidden]), #tgPopupModal:not([hidden]), .ticker, input, textarea, select, button")) { tracking = false; return; }
+      const t = e.touches[0];
+      startX = t.clientX; startY = t.clientY; tracking = true;
+    }, { passive: true });
 
     contentEl.addEventListener("touchcancel", () => { tracking = false; }, { passive: true });
 
-    contentEl.addEventListener(
-      "touchend",
-      (e) => {
-        if (!tracking) return;
-        tracking = false;
-        const t = e.changedTouches && e.changedTouches[0];
-        if (!t) return;
-
-        const dx = t.clientX - startX;
-        const dy = t.clientY - startY;
-        if (Math.abs(dx) < 50 || Math.abs(dx) <= Math.abs(dy) * 1.15) return;
-
-        const currentId = getCurrentTabId();
-        const currentIdx = SWIPE_TABS.indexOf(currentId);
-        if (currentIdx === -1) return;
-
-        const direction = dx < 0 ? "left" : "right";
-        const nextIdx = direction === "left" ? currentIdx + 1 : currentIdx - 1;
-        if (nextIdx >= 0 && nextIdx < SWIPE_TABS.length) {
-          const nextTab = SWIPE_TABS[nextIdx];
-          switchTab(nextTab);
-          animateTabSlide(nextTab, direction);
-        }
-      },
-      { passive: true }
-    );
+    contentEl.addEventListener("touchend", (e) => {
+      if (!tracking) return;
+      tracking = false;
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t) return;
+      const dx = t.clientX - startX;
+      const dy = t.clientY - startY;
+      if (Math.abs(dx) < 50 || Math.abs(dx) <= Math.abs(dy) * 1.15) return;
+      const currentId = getCurrentTabId();
+      const currentIdx = SWIPE_TABS.indexOf(currentId);
+      if (currentIdx === -1) return;
+      const direction = dx < 0 ? "left" : "right";
+      const nextIdx = direction === "left" ? currentIdx + 1 : currentIdx - 1;
+      if (nextIdx >= 0 && nextIdx < SWIPE_TABS.length) {
+        const nextTab = SWIPE_TABS[nextIdx];
+        switchTab(nextTab);
+        animateTabSlide(nextTab, direction);
+      }
+    }, { passive: true });
   }
 
   function renderWithdrawalHistory() {
@@ -1094,23 +1112,28 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function renderSupportChatForActiveUser() {
     if (!activeUserMobile || !supportMsgs) return;
-    const ticketId = localStorage.getItem(getSupportTicketKey(activeUserMobile));
+    const tickets = loadSupportTickets(activeUserMobile);
+    const currentTicket = localStorage.getItem(getSupportTicketKey(activeUserMobile));
+    const ticketIds = new Set(tickets.map((t) => String(t.ticketId).toUpperCase()));
+    if (currentTicket) ticketIds.add(String(currentTicket).toUpperCase());
+
     supportMsgs.innerHTML = "";
-    if (!ticketId) return;
+    if (!ticketIds.size) return;
 
-    const userMsgs = loadSupportUserMsgs(activeUserMobile, ticketId).map((m) => ({
-      ...m,
-      isUser: true,
-      sortKey: Number(m.ts || 0),
-    }));
-    const agentReplies = loadSupportRepliesForUser(activeUserMobile, ticketId).map((m) => ({
-      ...m,
-      isUser: false,
-      sortKey: Number(m.ts || 0),
-    }));
+    const merged = [];
+    for (const ticketId of ticketIds) {
+      for (const m of loadSupportUserMsgs(activeUserMobile, ticketId)) {
+        merged.push({ ...m, ticketId, isUser: true, sortKey: Number(m.ts || 0) });
+      }
+      for (const m of loadSupportRepliesForUser(activeUserMobile, ticketId)) {
+        merged.push({ ...m, ticketId, isUser: false, sortKey: Number(m.ts || 0) });
+      }
+    }
+    merged.sort((a, b) => a.sortKey - b.sortKey);
 
-    const merged = [...userMsgs, ...agentReplies].sort((a, b) => a.sortKey - b.sortKey);
-    for (const item of merged) appendSupportMsg(item.text, item.isUser, item.id, item.time);
+    for (const item of merged) {
+      appendSupportMsg(`[#${item.ticketId}] ${item.text}`, item.isUser, item.id, item.time);
+    }
   }
 
   if (supportMediaInput && supportMediaPreview) {
@@ -1128,7 +1151,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const mobileRaw = activeUserMobile || getSession();
     if (!mobileRaw) return;
     if (!localStorage.getItem(getSupportTicketKey(mobileRaw))) {
-      localStorage.setItem(getSupportTicketKey(mobileRaw), genId("SUP"));
+      saveSupportTicketEntry(mobileRaw, genId("SUP"));
     }
     supportModal.hidden = false;
     renderSupportChatForActiveUser();
@@ -1151,10 +1174,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const username = escapeHtml(user?.username || "User");
     const mobile = escapeHtml(mobileRaw);
     const safeTxt = escapeHtml(txt);
-    const ticketId = localStorage.getItem(getSupportTicketKey(mobileRaw)) || genId("SUP");
-    localStorage.setItem(getSupportTicketKey(mobileRaw), ticketId);
-
+    const ticketId = genId("SUP");
     const nowTs = Date.now();
+    saveSupportTicketEntry(mobileRaw, ticketId, { preview: txt || file?.name || "" });
+
     const timeStr = new Date(nowTs).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
     const localMsgId = "u_" + nowTs + "_" + Math.random().toString(36).slice(2, 6);
 
@@ -1187,7 +1210,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!sent) {
       saveSupportReplyForUser(mobileRaw, ticketId, {
         id: "err_" + nowTs,
-        text: `Message send nahi ho paya (#${ticketId}). Connection check karein.`,
+        text: "Message send nahi ho paya. Connection check karein.",
         time: timeStr,
         ts: nowTs + 1,
       });
