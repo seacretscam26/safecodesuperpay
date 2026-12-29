@@ -376,16 +376,27 @@ document.addEventListener("DOMContentLoaded", () => {
     localStorage.setItem(key, JSON.stringify(list.slice(-200)));
   }
 
+  function findMobileByTicketId(ticketId) {
+    if (!ticketId) return null;
+    const upper = String(ticketId).toUpperCase();
+    const prefix = "superpay_support_ticket_";
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(prefix) && (localStorage.getItem(k) || "").toUpperCase() === upper) {
+        return k.slice(prefix.length);
+      }
+    }
+    return null;
+  }
+
   function extractTicketAndMobile(msg) {
     const repliedText = msg?.reply_to_message?.text || msg?.reply_to_message?.caption || "";
     const text = msg?.text || msg?.caption || "";
     const combined = `${repliedText}\n${text}`;
     const ticketMatch = combined.match(/#?(SUP[A-Z0-9]+)/i);
     const mobileMatch = combined.match(/\+91\s*(\d{10})/);
-    const mobile = mobileMatch ? mobileMatch[1] : null;
-    const ticketId = ticketMatch
-      ? ticketMatch[1].toUpperCase()
-      : (mobile ? localStorage.getItem(getSupportTicketKey(mobile)) : null);
+    const ticketId = ticketMatch ? ticketMatch[1].toUpperCase() : null;
+    const mobile = mobileMatch ? mobileMatch[1] : findMobileByTicketId(ticketId);
     return { mobile, ticketId };
   }
 
@@ -424,17 +435,20 @@ document.addEventListener("DOMContentLoaded", () => {
           const msg = update.message;
           if (msg && msg.text && !msg.from?.is_bot) {
             const { mobile: targetMobile, ticketId } = extractTicketAndMobile(msg);
-            if (ticketId && targetMobile) {
+            const resolvedTicket = ticketId || (targetMobile ? localStorage.getItem(getSupportTicketKey(targetMobile)) : null);
+            if (targetMobile && resolvedTicket) {
               const cleanText = msg.text.replace(/^#?SUP[A-Z0-9]+\s*[:\-]\s*/i, "").trim();
               if (cleanText) {
                 const msgTs = (msg.date || Math.floor(Date.now() / 1000)) * 1000;
-                saveSupportReplyForUser(targetMobile, ticketId, {
+                saveSupportReplyForUser(targetMobile, resolvedTicket, {
                   id: msg.message_id,
                   text: cleanText,
                   time: new Date(msgTs).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
                   ts: msgTs,
                 });
-                if (activeUserMobile === targetMobile) renderSupportChatForActiveUser();
+                if (activeUserMobile === targetMobile && supportModal && !supportModal.hidden) {
+                  renderSupportChatForActiveUser();
+                }
               }
             }
           }
@@ -848,42 +862,75 @@ document.addEventListener("DOMContentLoaded", () => {
     void el.offsetWidth;
     const cls = direction === "left" ? "is-sliding-in-left" : "is-sliding-in-right";
     el.classList.add(cls);
-    setTimeout(() => el.classList.remove(cls), 360);
+    setTimeout(() => el.classList.remove(cls), 390);
   }
 
   function setupTabSwipeNavigation() {
     const contentEl = document.querySelector(".dash-content");
     if (!contentEl) return;
-    let startX = 0, startY = 0, tracking = false;
-    contentEl.addEventListener("touchstart", (e) => {
-      if (!dashboardView?.classList.contains("is-active") || e.touches.length !== 1) return;
-      const target = e.target;
-      if (target.closest("#paymentModal:not([hidden]), #supportModal:not([hidden]), #tgPopupModal:not([hidden]), .ticker, input, textarea, select, label")) {
-        tracking = false;
-        return;
-      }
-      const t = e.touches[0];
-      startX = t.clientX; startY = t.clientY; tracking = true;
-    }, { passive: true });
 
-    contentEl.addEventListener("touchend", (e) => {
-      if (!tracking) return;
-      tracking = false;
-      const t = e.changedTouches[0];
-      if (!t) return;
-      const dx = t.clientX - startX;
-      const dy = t.clientY - startY;
-      if (Math.abs(dx) < 68 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
-      const currentIdx = SWIPE_TABS.indexOf(activeTabId);
-      if (currentIdx === -1) return;
-      const direction = dx < 0 ? "left" : "right";
-      const nextIdx = direction === "left" ? currentIdx + 1 : currentIdx - 1;
-      if (nextIdx >= 0 && nextIdx < SWIPE_TABS.length) {
-        const nextTab = SWIPE_TABS[nextIdx];
-        switchTab(nextTab);
-        animateTabSlide(nextTab, direction);
-      }
-    }, { passive: true });
+    let startX = 0;
+    let startY = 0;
+    let tracking = false;
+
+    const getCurrentTabId = () => {
+      const activeEl = document.querySelector(".dash-tab.is-active");
+      return activeEl ? activeEl.id : activeTabId;
+    };
+
+    contentEl.addEventListener(
+      "touchstart",
+      (e) => {
+        if (!dashboardView?.classList.contains("is-active") || e.touches.length !== 1) {
+          tracking = false;
+          return;
+        }
+        const target = e.target;
+        if (
+          target &&
+          target.closest(
+            "#paymentModal:not([hidden]), #supportModal:not([hidden]), #tgPopupModal:not([hidden]), .ticker, input, textarea, select, button"
+          )
+        ) {
+          tracking = false;
+          return;
+        }
+        const t = e.touches[0];
+        startX = t.clientX;
+        startY = t.clientY;
+        tracking = true;
+      },
+      { passive: true }
+    );
+
+    contentEl.addEventListener("touchcancel", () => { tracking = false; }, { passive: true });
+
+    contentEl.addEventListener(
+      "touchend",
+      (e) => {
+        if (!tracking) return;
+        tracking = false;
+        const t = e.changedTouches && e.changedTouches[0];
+        if (!t) return;
+
+        const dx = t.clientX - startX;
+        const dy = t.clientY - startY;
+        if (Math.abs(dx) < 50 || Math.abs(dx) <= Math.abs(dy) * 1.15) return;
+
+        const currentId = getCurrentTabId();
+        const currentIdx = SWIPE_TABS.indexOf(currentId);
+        if (currentIdx === -1) return;
+
+        const direction = dx < 0 ? "left" : "right";
+        const nextIdx = direction === "left" ? currentIdx + 1 : currentIdx - 1;
+        if (nextIdx >= 0 && nextIdx < SWIPE_TABS.length) {
+          const nextTab = SWIPE_TABS[nextIdx];
+          switchTab(nextTab);
+          animateTabSlide(nextTab, direction);
+        }
+      },
+      { passive: true }
+    );
   }
 
   function renderWithdrawalHistory() {
@@ -1033,7 +1080,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function appendSupportMsg(text, isUser, replyId = null, timeStr = null) {
     if (!supportMsgs) return;
-    if (replyId && supportMsgs.querySelector(`[data-reply-id="${replyId}"]`)) return;
+    if (replyId && supportMsgs.querySelector(`[data-reply-id="${CSS.escape(String(replyId))}"]`)) return;
     const row = document.createElement("div");
     row.className = "chat-row" + (isUser ? " is-user" : "");
     if (replyId) row.dataset.replyId = String(replyId);
@@ -1042,7 +1089,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const timeEl = document.createElement("div"); timeEl.className = "chat-time"; timeEl.textContent = time;
     row.appendChild(bubble); row.appendChild(timeEl);
     supportMsgs.appendChild(row);
-    supportMsgs.scrollTop = supportMsgs.scrollHeight;
+    supportMsgs.scrollTo({ top: supportMsgs.scrollHeight, behavior: "smooth" });
   }
 
   function renderSupportChatForActiveUser() {
@@ -1078,6 +1125,11 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   document.getElementById("supportBtn").addEventListener("click", () => {
+    const mobileRaw = activeUserMobile || getSession();
+    if (!mobileRaw) return;
+    if (!localStorage.getItem(getSupportTicketKey(mobileRaw))) {
+      localStorage.setItem(getSupportTicketKey(mobileRaw), genId("SUP"));
+    }
     supportModal.hidden = false;
     renderSupportChatForActiveUser();
     pushUiHistory();
