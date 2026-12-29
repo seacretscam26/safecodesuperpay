@@ -97,6 +97,10 @@
       <header class="topbar">
         <div class="top-brand"><span class="dot"></span><span>SUPER PAY</span></div>
         <div class="top-actions">
+          <button type="button" class="theme-swap-btn" id="themeSwapBtn" aria-label="Swap UI theme" title="Swap UI">
+            <svg class="ico-sm" aria-hidden="true"><use href="#ic-sort"/></svg>
+            <span id="themeSwapLabel">Glass</span>
+          </button>
           <div class="balance-pill" id="walletBalance">₹0.00</div>
         </div>
       </header>
@@ -330,6 +334,27 @@
       <input type="text" id="supportChatInput" placeholder="Type your message..." autocomplete="off" />
       <button type="submit" class="chat-send-btn"><svg class="ico-sm"><use href="#ic-send"/></svg> Send</button>
     </form>
+  </div>
+
+  <div class="tg-popup-overlay" id="tgPopupModal" hidden role="dialog" aria-modal="true" aria-label="Join Telegram">
+    <div class="tg-popup-card">
+      <button type="button" class="tg-popup-close" id="tgPopupCloseBtn" aria-label="Close">✕</button>
+      <div class="tg-popup-icon-wrap">
+        <div class="tg-popup-pulse"></div>
+        <div class="tg-popup-icon">
+          <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor" aria-hidden="true">
+            <path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"/>
+          </svg>
+        </div>
+      </div>
+      <h3 class="tg-popup-title">Join Our Official Telegram</h3>
+      <p class="tg-popup-sub">Get live order alerts, instant payout updates, and priority support directly on Telegram.</p>
+      <a href="#" target="_blank" rel="noopener noreferrer" class="tg-popup-join-btn" id="tgPopupJoinBtn">
+        <span>Join Telegram Group</span>
+        <svg class="ico-sm" aria-hidden="true"><use href="#ic-arrow-right"/></svg>
+      </a>
+      <button type="button" class="tg-popup-later-btn" id="tgPopupLaterBtn">Maybe Later</button>
+    </div>
   </div>
 
   <script src="config.js" defer></script>
