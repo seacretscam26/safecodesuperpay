@@ -21,6 +21,7 @@ window.SUPERPAY_CONFIG = {
     USERS: "superpay_users_v1",
     SESSION: "superpay_session_v1",
     THEME: "superpay_theme_v1",
+    SAVED_CREDS: "superpay_saved_creds_v1",
   },
   MERCHANT_UPI_ID: "ravi9956@fam",
   QR_BY_AMOUNT: {
