@@ -1,5 +1,6 @@
 window.SUPERPAY_CONFIG = {
   // Move Telegram bot tokens & polling to a backend/serverless proxy in production.
+  TELEGRAM_GROUP_URL: "https://t.me/+eYG4prJ1fyBhYWJl",
   TELEGRAM_BOTS: [
     {
       role: "finance", // Deposit + Withdrawal
