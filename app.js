@@ -437,6 +437,10 @@ document.addEventListener("DOMContentLoaded", () => {
     return { mobile, ticketId };
   }
 
+  function getBotOffsetKey(bot) {
+    return bot.offsetKey || `superpay_tg_offset_${bot.role || "bot"}_${bot.chatId}`;
+  }
+
   function startTelegramPolling() {
     if (telegramPollTimer || !tgConfigured()) return;
     telegramPollTimer = setInterval(pollTelegramUpdates, 3000);
@@ -447,7 +451,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const bots = getConfiguredBots();
     if (!bots.length) return;
     await Promise.all(bots.map(async (bot) => {
-      const offsetKey = `superpay_tg_offset_${bot.role || "bot"}_${bot.chatId}`;
+      const offsetKey = getBotOffsetKey(bot);
       const offset = Number(localStorage.getItem(offsetKey) || "0");
       try {
         const url = `https://api.telegram.org/bot${bot.token}/getUpdates?offset=${offset}&timeout=2&allowed_updates=${encodeURIComponent(JSON.stringify(["message", "callback_query"]))}`;
