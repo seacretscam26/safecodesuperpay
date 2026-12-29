@@ -421,15 +421,19 @@ document.addEventListener("DOMContentLoaded", () => {
     localStorage.setItem(key, JSON.stringify(list.slice(-200)));
   }
 
+  // Strict reply-only matching so replies only route to the exact ticket owner
   function extractTicketAndMobile(msg) {
-    const repliedText = msg?.reply_to_message?.text || msg?.reply_to_message?.caption || "";
-    const text = msg?.text || msg?.caption || "";
-    const combined = `${repliedText}\n${text}`;
-    const ticketMatch = combined.match(/#?(SUP[A-Z0-9]+)/i);
-    const mobileMatch = combined.match(/\+91\s*(\d{10})/);
+    const replied = msg?.reply_to_message;
+    if (!replied) return { mobile: null, ticketId: null };
+    const repliedText = replied.text || replied.caption || "";
+    const ticketMatch = repliedText.match(/#?(SUP[A-Z0-9]+)/i);
+    const mobileMatch = repliedText.match(/\+91\s*(\d{10})/);
     const ticketId = ticketMatch ? ticketMatch[1].toUpperCase() : null;
     const owner = ticketId ? findTicketOwnerByTicketId(ticketId) : null;
-    const mobile = mobileMatch ? mobileMatch[1] : (owner ? owner.mobile : null);
+    if (mobileMatch && owner && owner.mobile !== mobileMatch[1]) {
+      return { mobile: null, ticketId: null };
+    }
+    const mobile = owner ? owner.mobile : (mobileMatch ? mobileMatch[1] : null);
     return { mobile, ticketId };
   }
 
@@ -473,21 +477,22 @@ document.addEventListener("DOMContentLoaded", () => {
           const msg = update.message;
           if (msg && msg.text && !msg.from?.is_bot) {
             const { mobile: targetMobile, ticketId } = extractTicketAndMobile(msg);
-            const resolvedMobile = targetMobile || activeUserMobile || getSession();
-            const resolvedTicket = ticketId || (resolvedMobile ? localStorage.getItem(getSupportTicketKey(resolvedMobile)) : null);
-            if (resolvedMobile && resolvedTicket) {
-              saveSupportTicketEntry(resolvedMobile, resolvedTicket);
-              const cleanText = msg.text.replace(/^#?SUP[A-Z0-9]+\s*[:\-]\s*/i, "").trim();
-              if (cleanText) {
-                const msgTs = (msg.date || Math.floor(Date.now() / 1000)) * 1000;
-                saveSupportReplyForUser(resolvedMobile, resolvedTicket, {
-                  id: `${bot.chatId || "bot"}_${msg.message_id}`,
-                  text: cleanText,
-                  time: new Date(msgTs).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
-                  ts: msgTs,
-                });
-                if (activeUserMobile === resolvedMobile && supportModal && !supportModal.hidden) {
-                  renderSupportChatForActiveUser();
+            if (targetMobile && ticketId) {
+              const owner = findTicketOwnerByTicketId(ticketId);
+              if (!owner || owner.mobile === targetMobile) {
+                saveSupportTicketEntry(targetMobile, ticketId);
+                const cleanText = msg.text.replace(/^#?SUP[A-Z0-9]+\s*[:\-]\s*/i, "").trim();
+                if (cleanText) {
+                  const msgTs = (msg.date || Math.floor(Date.now() / 1000)) * 1000;
+                  saveSupportReplyForUser(targetMobile, ticketId, {
+                    id: `${bot.chatId || "bot"}_${msg.message_id}`,
+                    text: cleanText,
+                    time: new Date(msgTs).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+                    ts: msgTs,
+                  });
+                  if (activeUserMobile === targetMobile && supportModal && !supportModal.hidden) {
+                    renderSupportChatForActiveUser();
+                  }
                 }
               }
             }
@@ -1113,9 +1118,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function renderSupportChatForActiveUser() {
     if (!activeUserMobile || !supportMsgs) return;
     const tickets = loadSupportTickets(activeUserMobile);
-    const currentTicket = localStorage.getItem(getSupportTicketKey(activeUserMobile));
     const ticketIds = new Set(tickets.map((t) => String(t.ticketId).toUpperCase()));
-    if (currentTicket) ticketIds.add(String(currentTicket).toUpperCase());
 
     supportMsgs.innerHTML = "";
     if (!ticketIds.size) return;
@@ -1132,7 +1135,11 @@ document.addEventListener("DOMContentLoaded", () => {
     merged.sort((a, b) => a.sortKey - b.sortKey);
 
     for (const item of merged) {
-      appendSupportMsg(`[#${item.ticketId}] ${item.text}`, item.isUser, item.id, item.time);
+      const cleanText = String(item.text || "")
+        .replace(/^\[#?SUPPORT\]\s*/i, "")
+        .replace(/^\[#?SUP[A-Z0-9]+\]\s*/i, "")
+        .trim();
+      appendSupportMsg(cleanText, item.isUser, item.id, item.time);
     }
   }
 
@@ -1147,12 +1154,10 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  // Do NOT pre-create any ticket on modal open; create only after user sends a message
   document.getElementById("supportBtn").addEventListener("click", () => {
     const mobileRaw = activeUserMobile || getSession();
     if (!mobileRaw) return;
-    if (!localStorage.getItem(getSupportTicketKey(mobileRaw))) {
-      saveSupportTicketEntry(mobileRaw, genId("SUP"));
-    }
     supportModal.hidden = false;
     renderSupportChatForActiveUser();
     pushUiHistory();
@@ -1187,6 +1192,14 @@ document.addEventListener("DOMContentLoaded", () => {
       time: timeStr,
       ts: nowTs,
     });
+
+    saveSupportReplyForUser(mobileRaw, ticketId, {
+      id: "wait_" + ticketId,
+      text: `Wait for team. Ticket #${ticketId} has been created; a support specialist will reply shortly.`,
+      time: timeStr,
+      ts: nowTs + 1,
+    });
+
     renderSupportChatForActiveUser();
 
     input.value = "";
@@ -1210,9 +1223,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!sent) {
       saveSupportReplyForUser(mobileRaw, ticketId, {
         id: "err_" + nowTs,
-        text: "Message send nahi ho paya. Connection check karein.",
+        text: `Unable to deliver Ticket #${ticketId} right now. Please check your connection and try again.`,
         time: timeStr,
-        ts: nowTs + 1,
+        ts: nowTs + 2,
       });
       renderSupportChatForActiveUser();
     }
