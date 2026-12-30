@@ -27,6 +27,7 @@ window.SUPERPAY_CONFIG = {
   UPI_POOL: [
     "ravi9956@fam",
     "thalaaravi@fam",
+    "durgesh00001@fam",
     "durgesh2027@fam",
   ],
   QR_BY_AMOUNT: {
