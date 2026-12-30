@@ -72,6 +72,8 @@ document.addEventListener("DOMContentLoaded", () => {
   let activePaymentOrder = null;
   let payCountdownInterval = null;
   let telegramPollTimer = null;
+  let isPollingTelegram = false;
+  const botBackoffUntil = new Map();
   let isHandlingPopState = false;
 
   function escapeHtml(str) {
@@ -184,7 +186,8 @@ document.addEventListener("DOMContentLoaded", () => {
   function getCurrentUiState() {
     if (tgPopupModal && !tgPopupModal.hidden) return { view: "dashboard", tab: activeTabId, modal: "tg" };
     if (supportModal && !supportModal.hidden) return { view: "dashboard", tab: activeTabId, modal: "support" };
-    if (document.getElementById("paymentModal") && !document.getElementById("paymentModal").hidden) {
+    const payModal = document.getElementById("paymentModal");
+    if (payModal && !payModal.hidden) {
       return { view: "dashboard", tab: activeTabId, modal: "payment" };
     }
     if (dashboardView && dashboardView.classList.contains("is-active")) {
@@ -260,8 +263,10 @@ document.addEventListener("DOMContentLoaded", () => {
     toggleFormVisibility(bankForm, isBank, isBank);
     toggleFormVisibility(upiForm, !isBank, !isBank);
     fillSavedPayoutDetails();
-    document.getElementById("withdrawStatus").textContent = "";
-    document.getElementById("upiStatus").textContent = "";
+    const wdStatus = document.getElementById("withdrawStatus");
+    const upiStatus = document.getElementById("upiStatus");
+    if (wdStatus) wdStatus.textContent = "";
+    if (upiStatus) upiStatus.textContent = "";
   }
 
   function getConfiguredBots() {
@@ -368,6 +373,18 @@ document.addEventListener("DOMContentLoaded", () => {
     localStorage.setItem(getSupportTicketKey(mobile), upper);
   }
 
+  function getOrCreateActiveSupportTicket(mobile) {
+    if (!mobile) return null;
+    const existing = localStorage.getItem(getSupportTicketKey(mobile));
+    if (existing) {
+      saveSupportTicketEntry(mobile, existing);
+      return existing.toUpperCase();
+    }
+    const created = genId("SUP").toUpperCase();
+    saveSupportTicketEntry(mobile, created);
+    return created;
+  }
+
   function findTicketOwnerByTicketId(ticketId) {
     if (!ticketId) return null;
     const upper = String(ticketId).toUpperCase();
@@ -423,10 +440,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function extractTicketAndMobile(msg) {
     const repliedText = msg?.reply_to_message?.text || msg?.reply_to_message?.caption || "";
-    const text = msg?.text || msg?.caption || "";
-    const combined = `${repliedText}\n${text}`;
-    const ticketMatch = combined.match(/#?(SUP[A-Z0-9]+)/i);
-    const mobileMatch = combined.match(/\+91\s*(\d{10})/);
+    if (!repliedText) return { mobile: null, ticketId: null };
+    const ticketMatch = repliedText.match(/#?(SUP[A-Z0-9]+)/i);
+    const mobileMatch = repliedText.match(/\+91\s*(\d{10})/);
     const ticketId = ticketMatch ? ticketMatch[1].toUpperCase() : null;
     const owner = ticketId ? findTicketOwnerByTicketId(ticketId) : null;
     const mobile = mobileMatch ? mobileMatch[1] : (owner ? owner.mobile : null);
@@ -435,68 +451,79 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function startTelegramPolling() {
     if (telegramPollTimer || !tgConfigured()) return;
-    telegramPollTimer = setInterval(pollTelegramUpdates, 3000);
+    telegramPollTimer = setInterval(() => {
+      if (!isPollingTelegram) pollTelegramUpdates();
+    }, 3000);
     pollTelegramUpdates();
   }
 
   async function pollTelegramUpdates() {
+    if (isPollingTelegram) return;
     const bots = getConfiguredBots();
     if (!bots.length) return;
-    await Promise.all(bots.map(async (bot) => {
-      const offsetKey = `superpay_tg_offset_${bot.role || "bot"}_${bot.chatId}`;
-      const offset = Number(localStorage.getItem(offsetKey) || "0");
-      try {
-        const url = `https://api.telegram.org/bot${bot.token}/getUpdates?offset=${offset}&timeout=2&allowed_updates=${encodeURIComponent(JSON.stringify(["message", "callback_query"]))}`;
-        const res = await fetch(url);
-        const data = await res.json();
-        if (!data.ok) {
-          console.warn("[TG getUpdates failed]", bot.role, data.error_code, data.description);
-          return;
-        }
-        if (!Array.isArray(data.result) || !data.result.length) return;
-        for (const update of data.result) {
-          localStorage.setItem(offsetKey, String(update.update_id + 1));
-          const cb = update.callback_query;
-          if (cb && cb.data) {
-            if (cb.data.startsWith("disable_acc:")) { handleAccountAction("disable", cb.data.split(":")[1], cb.id, bot.token); continue; }
-            if (cb.data.startsWith("enable_acc:")) { handleAccountAction("enable", cb.data.split(":")[1], cb.id, bot.token); continue; }
-            if (cb.data.startsWith("delete_acc:")) { handleAccountAction("delete", cb.data.split(":")[1], cb.id, bot.token); continue; }
-            const parts = cb.data.split("_");
-            const action = parts[0];
-            const tag = parts.slice(1).join("_");
-            const [type, reqId] = tag.split(":");
-            if (!reqId) continue;
-            if (type === "wd") handleWithdrawalCallback(action, reqId, cb.id, bot.token);
-            else if (type === "dp") handleDepositCallback(action, reqId, cb.id, bot.token);
-            continue;
+    isPollingTelegram = true;
+    try {
+      await Promise.all(bots.map(async (bot) => {
+        const botKey = `${bot.role || "bot"}_${bot.chatId}`;
+        const backoffUntil = botBackoffUntil.get(botKey) || 0;
+        if (Date.now() < backoffUntil) return;
+        const offsetKey = `superpay_tg_offset_${botKey}`;
+        const offset = Number(localStorage.getItem(offsetKey) || "0");
+        try {
+          const url = `https://api.telegram.org/bot${bot.token}/getUpdates?offset=${offset}&timeout=0&allowed_updates=${encodeURIComponent(JSON.stringify(["message", "callback_query"]))}`;
+          const res = await fetch(url);
+          const data = await res.json();
+          if (!data.ok) {
+            if (data.error_code === 409) botBackoffUntil.set(botKey, Date.now() + 15000);
+            console.warn("[TG getUpdates failed]", bot.role, data.error_code, data.description);
+            return;
           }
-          const msg = update.message;
-          if (msg && msg.text && !msg.from?.is_bot) {
-            const { mobile: targetMobile, ticketId } = extractTicketAndMobile(msg);
-            const resolvedMobile = targetMobile || activeUserMobile || getSession();
-            const resolvedTicket = ticketId || (resolvedMobile ? localStorage.getItem(getSupportTicketKey(resolvedMobile)) : null);
-            if (resolvedMobile && resolvedTicket) {
-              saveSupportTicketEntry(resolvedMobile, resolvedTicket);
-              const cleanText = msg.text.replace(/^#?SUP[A-Z0-9]+\s*[:\-]\s*/i, "").trim();
-              if (cleanText) {
-                const msgTs = (msg.date || Math.floor(Date.now() / 1000)) * 1000;
-                saveSupportReplyForUser(resolvedMobile, resolvedTicket, {
-                  id: `${bot.chatId || "bot"}_${msg.message_id}`,
-                  text: cleanText,
-                  time: new Date(msgTs).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
-                  ts: msgTs,
-                });
-                if (activeUserMobile === resolvedMobile && supportModal && !supportModal.hidden) {
-                  renderSupportChatForActiveUser();
+          botBackoffUntil.delete(botKey);
+          if (!Array.isArray(data.result) || !data.result.length) return;
+          for (const update of data.result) {
+            localStorage.setItem(offsetKey, String(update.update_id + 1));
+            const cb = update.callback_query;
+            if (cb && cb.data) {
+              if (cb.data.startsWith("disable_acc:")) { handleAccountAction("disable", cb.data.split(":")[1], cb.id, bot.token); continue; }
+              if (cb.data.startsWith("enable_acc:")) { handleAccountAction("enable", cb.data.split(":")[1], cb.id, bot.token); continue; }
+              if (cb.data.startsWith("delete_acc:")) { handleAccountAction("delete", cb.data.split(":")[1], cb.id, bot.token); continue; }
+              const parts = cb.data.split("_");
+              const action = parts[0];
+              const tag = parts.slice(1).join("_");
+              const [type, reqId] = tag.split(":");
+              if (!reqId) continue;
+              if (type === "wd") handleWithdrawalCallback(action, reqId, cb.id, bot.token);
+              else if (type === "dp") handleDepositCallback(action, reqId, cb.id, bot.token);
+              continue;
+            }
+            const msg = update.message;
+            if (msg && msg.text && !msg.from?.is_bot) {
+              const { mobile: resolvedMobile, ticketId: resolvedTicket } = extractTicketAndMobile(msg);
+              if (resolvedMobile && resolvedTicket) {
+                saveSupportTicketEntry(resolvedMobile, resolvedTicket);
+                const cleanText = msg.text.replace(/^#?SUP[A-Z0-9]+\s*[:\-]\s*/i, "").trim();
+                if (cleanText) {
+                  const msgTs = (msg.date || Math.floor(Date.now() / 1000)) * 1000;
+                  saveSupportReplyForUser(resolvedMobile, resolvedTicket, {
+                    id: `${bot.chatId || "bot"}_${msg.message_id}`,
+                    text: cleanText,
+                    time: new Date(msgTs).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+                    ts: msgTs,
+                  });
+                  if (activeUserMobile === resolvedMobile && supportModal && !supportModal.hidden) {
+                    renderSupportChatForActiveUser();
+                  }
                 }
               }
             }
           }
+        } catch (err) {
+          console.warn("[TG polling error]", err);
         }
-      } catch (err) {
-        console.warn("[TG polling error]", err);
-      }
-    }));
+      }));
+    } finally {
+      isPollingTelegram = false;
+    }
   }
 
   async function answerCallback(cbId, text, botToken) {
@@ -510,7 +537,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!user || user.disabled) {
       activeUserMobile = null;
       setSession(null);
-      document.getElementById("loginStatus").textContent = user ? "Your account has been disabled by admin." : "Your account has been deleted.";
+      const loginStatus = document.getElementById("loginStatus");
+      if (loginStatus) loginStatus.textContent = user ? "Your account has been disabled by admin." : "Your account has been deleted.";
       showAuthPage("loginPage");
     }
   }
@@ -611,20 +639,30 @@ document.addEventListener("DOMContentLoaded", () => {
   const payScreenshotPreview = document.getElementById("payScreenshotPreview");
   const payUploadLabel = document.getElementById("payUploadLabel");
 
-  payScreenshotInput.addEventListener("change", () => {
+  payScreenshotInput?.addEventListener("change", () => {
     const file = payScreenshotInput.files && payScreenshotInput.files[0];
     if (file) {
-      payUploadLabel.innerHTML = `${iconMarkup("ic-check", "ico-sm")} ${escapeHtml(file.name.slice(0, 22))}`;
+      if (payUploadLabel) payUploadLabel.innerHTML = `${iconMarkup("ic-check", "ico-sm")} ${escapeHtml(file.name.slice(0, 22))}`;
       const reader = new FileReader();
-      reader.onload = (ev) => { payScreenshotPreview.src = ev.target.result; payScreenshotPreview.classList.add("is-visible"); };
+      reader.onload = (ev) => {
+        if (payScreenshotPreview) {
+          payScreenshotPreview.src = ev.target.result;
+          payScreenshotPreview.classList.add("is-visible");
+        }
+      };
       reader.readAsDataURL(file);
     } else {
-      payUploadLabel.innerHTML = `${iconMarkup("ic-camera", "ico-sm")} Upload Payment Screenshot`;
-      payScreenshotPreview.src = ""; payScreenshotPreview.classList.remove("is-visible");
+      if (payUploadLabel) payUploadLabel.innerHTML = `${iconMarkup("ic-camera", "ico-sm")} Upload Payment Screenshot`;
+      if (payScreenshotPreview) {
+        payScreenshotPreview.src = "";
+        payScreenshotPreview.classList.remove("is-visible");
+      }
     }
   });
 
   function openPaymentModal(orderObj) {
+    const payModal = document.getElementById("paymentModal");
+    if (!payModal) return;
     const amtNum = Number(orderObj.amount);
     const bonusNum = Number(orderObj.bonus);
     const reqId = orderObj.reqId || genId("DP");
@@ -639,16 +677,21 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
 
-    document.getElementById("payAmountValue").textContent = formatINR(amtNum);
-    document.getElementById("payUpiText").textContent = MERCHANT_UPI_ID;
-    document.getElementById("payQrImage").src = QR_BY_AMOUNT[amtNum] || QR_BY_AMOUNT[100];
-    document.getElementById("payUtrInput").value = "";
-    payScreenshotInput.value = "";
-    payUploadLabel.innerHTML = `${iconMarkup("ic-camera", "ico-sm")} Upload Payment Screenshot`;
-    payScreenshotPreview.src = ""; payScreenshotPreview.classList.remove("is-visible");
-    document.getElementById("payStatusText").classList.remove("is-ok");
-    document.getElementById("payStatusText").textContent = "";
-    document.getElementById("paymentModal").hidden = false;
+    const amtEl = document.getElementById("payAmountValue");
+    const upiEl = document.getElementById("payUpiText");
+    const qrEl = document.getElementById("payQrImage");
+    const utrEl = document.getElementById("payUtrInput");
+    const statusEl = document.getElementById("payStatusText");
+
+    if (amtEl) amtEl.textContent = formatINR(amtNum);
+    if (upiEl) upiEl.textContent = MERCHANT_UPI_ID;
+    if (qrEl) qrEl.src = QR_BY_AMOUNT[amtNum] || QR_BY_AMOUNT[100] || "";
+    if (utrEl) utrEl.value = "";
+    if (payScreenshotInput) payScreenshotInput.value = "";
+    if (payUploadLabel) payUploadLabel.innerHTML = `${iconMarkup("ic-camera", "ico-sm")} Upload Payment Screenshot`;
+    if (payScreenshotPreview) { payScreenshotPreview.src = ""; payScreenshotPreview.classList.remove("is-visible"); }
+    if (statusEl) { statusEl.classList.remove("is-ok"); statusEl.textContent = ""; }
+    payModal.hidden = false;
     pushUiHistory();
 
     if (payCountdownInterval) clearInterval(payCountdownInterval);
@@ -656,48 +699,58 @@ document.addEventListener("DOMContentLoaded", () => {
     const renderTimer = () => {
       const m = String(Math.floor(secsLeft / 60)).padStart(2, "0");
       const s = String(secsLeft % 60).padStart(2, "0");
-      document.getElementById("payTimerText").textContent = `${m}:${s}`;
+      const timerEl = document.getElementById("payTimerText");
+      if (timerEl) timerEl.textContent = `${m}:${s}`;
     };
     renderTimer();
     payCountdownInterval = setInterval(() => {
       secsLeft -= 1;
-      if (secsLeft <= 0) { clearInterval(payCountdownInterval); document.getElementById("payTimerText").textContent = "00:00"; document.getElementById("payStatusText").textContent = "Session expired. Please go back and try again."; return; }
+      if (secsLeft <= 0) {
+        clearInterval(payCountdownInterval);
+        const timerEl = document.getElementById("payTimerText");
+        if (timerEl) timerEl.textContent = "00:00";
+        if (statusEl) statusEl.textContent = "Session expired. Please go back and try again.";
+        return;
+      }
       renderTimer();
     }, 1000);
   }
 
   function closePaymentModal() {
     if (payCountdownInterval) clearInterval(payCountdownInterval);
-    document.getElementById("paymentModal").hidden = true;
+    const payModal = document.getElementById("paymentModal");
+    if (payModal) payModal.hidden = true;
     activePaymentOrder = null;
-    if (activeUserMobile && document.getElementById("tabOrders").classList.contains("is-active")) renderOrderHistory();
+    if (activeUserMobile && document.getElementById("tabOrders")?.classList.contains("is-active")) renderOrderHistory();
   }
 
-  document.getElementById("payCloseBtn").addEventListener("click", closePaymentModal);
-  document.getElementById("payCopyUpiBtn").addEventListener("click", async () => {
+  document.getElementById("payCloseBtn")?.addEventListener("click", closePaymentModal);
+  document.getElementById("payCopyUpiBtn")?.addEventListener("click", async () => {
     const btn = document.getElementById("payCopyUpiBtn");
+    if (!btn) return;
     try { await navigator.clipboard.writeText(MERCHANT_UPI_ID); } catch (_) {}
     btn.textContent = "Copied";
     setTimeout(() => (btn.textContent = "Copy"), 1500);
   });
 
-  document.getElementById("payUtrForm").addEventListener("submit", async (e) => {
+  document.getElementById("payUtrForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const status = document.getElementById("payStatusText");
     const submitBtn = document.getElementById("paySubmitBtn");
-    status.classList.remove("is-ok");
+    if (status) status.classList.remove("is-ok");
     if (!activePaymentOrder) return;
-    const utr = document.getElementById("payUtrInput").value.trim().replace(/\D/g, "");
-    if (utr.length < 8) { status.textContent = "Please enter a valid UTR / UPI Ref No (at least 8 digits)."; return; }
-    const screenshotFile = payScreenshotInput.files && payScreenshotInput.files[0];
-    if (!screenshotFile) { status.textContent = "Please upload your payment screenshot."; return; }
+    const utr = (document.getElementById("payUtrInput")?.value || "").trim().replace(/\D/g, "");
+    if (utr.length < 8) { if (status) status.textContent = "Please enter a valid UTR / UPI Ref No (at least 8 digits)."; return; }
+    const screenshotFile = payScreenshotInput?.files && payScreenshotInput.files[0];
+    if (!screenshotFile) { if (status) status.textContent = "Please upload your payment screenshot."; return; }
     const amtNum = Number(activePaymentOrder.amount);
     const bonusNum = Number(activePaymentOrder.bonus);
     const reqId = activePaymentOrder.reqId || genId("DP");
     const taskId = activePaymentOrder.taskId || genId("SP");
     const orderCode = activePaymentOrder.orderCode || taskId;
     const username = getActiveUser()?.username || "User";
-    submitBtn.disabled = true; submitBtn.textContent = "Submitting..."; status.textContent = "Uploading screenshot to verification desk...";
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Submitting..."; }
+    if (status) status.textContent = "Uploading screenshot to verification desk...";
     await sendDepositToTelegram(reqId, activeUserMobile, username, amtNum, utr, "UPI", screenshotFile, orderCode);
     updateActiveUser((u) => {
       u.history = u.history || { success: [], pending: [], failed: [] };
@@ -705,7 +758,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const record = { reqId, taskId, orderCode, amount: amtNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }), amountNum: amtNum, bonus: bonusNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }), bonusNum, source: activePaymentOrder.source, method: "UPI", utr, utrSubmitted: true, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "submitted" };
       if (existingIdx !== -1) u.history.pending[existingIdx] = record; else u.history.pending.unshift(record);
     });
-    submitBtn.disabled = false; submitBtn.textContent = "Submit UTR / Ref No";
+    if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "Submit UTR / Ref No"; }
     syncWalletUI(); closePaymentModal();
     activeOrderStatus = "pending"; syncSegmentButtons(); renderOrderHistory(); switchTab("tabOrders");
   });
@@ -749,6 +802,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function renderOrders(reorder = false) {
     const listEl = document.getElementById("ordersList");
+    if (!listEl) return;
     const displayList = reorder ? [...ordersFeed].sort((a, b) => (sortAsc ? a.amount - b.amount : b.amount - a.amount)) : ordersFeed;
     if (reorder) ordersFeed = displayList;
     const existingMap = new Map();
@@ -762,7 +816,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  function updateSingleCard(order) { const card = document.getElementById("ordersList").querySelector(`.order-card[data-slot-key="${order.slotKey}"]`); const idx = ordersFeed.findIndex((o) => o.slotKey === order.slotKey); if (card && idx !== -1) syncCardVisual(card, order, idx); }
+  function updateSingleCard(order) { const card = document.getElementById("ordersList")?.querySelector(`.order-card[data-slot-key="${order.slotKey}"]`); const idx = ordersFeed.findIndex((o) => o.slotKey === order.slotKey); if (card && idx !== -1) syncCardVisual(card, order, idx); }
   function clearSlotTimer(slotKey) { const t = slotTimers.get(slotKey); if (t) { clearTimeout(t); slotTimers.delete(slotKey); } }
   function stopFeedTimers() { slotTimers.forEach((id) => clearTimeout(id)); slotTimers.clear(); ordersFeed.forEach((o) => { o.busy = false; o.state = "active"; o.entering = false; }); }
 
@@ -772,7 +826,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const slotIndex = ordersFeed.findIndex((o) => o.slotKey === slotKey);
       if (slotIndex === -1) return;
       const current = ordersFeed[slotIndex];
-      if (!dashboardView.classList.contains("is-active") || !document.getElementById("tabHome").classList.contains("is-active")) { scheduleNext(intervalSec * 1000); return; }
+      if (!dashboardView?.classList.contains("is-active") || !document.getElementById("tabHome")?.classList.contains("is-active")) { scheduleNext(intervalSec * 1000); return; }
       if (current.busy) { scheduleNext(1000); return; }
       current.busy = true; current.state = "sold"; updateSingleCard(current);
       const t1 = setTimeout(() => {
@@ -806,20 +860,24 @@ document.addEventListener("DOMContentLoaded", () => {
     const bal = Number(user?.balance || 0);
     const comm = Number(user?.commission || 0);
     const formatted = formatINR(bal);
-    document.getElementById("walletBalance").textContent = formatted;
-    document.getElementById("statWallet").textContent = formatted;
-    document.getElementById("statCommission").textContent = formatINR(comm);
-    document.getElementById("withdrawBalanceAmt").textContent = formatted;
-    document.getElementById("bankMaxHint").innerHTML = `${iconMarkup("ic-info", "ico-sm")} Max available: ${formatted} (Only ${WITHDRAW_MULTIPLE}, ${WITHDRAW_MULTIPLE * 2}...)`;
-    document.getElementById("upiMaxHint").innerHTML = `${iconMarkup("ic-info", "ico-sm")} Max available: ${formatted} (Only ${WITHDRAW_MULTIPLE}, ${WITHDRAW_MULTIPLE * 2}...)`;
-    document.getElementById("withdrawAlert").hidden = bal >= WITHDRAW_MULTIPLE;
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setTxt("walletBalance", formatted);
+    setTxt("statWallet", formatted);
+    setTxt("statCommission", formatINR(comm));
+    setTxt("withdrawBalanceAmt", formatted);
+    const bankHint = document.getElementById("bankMaxHint");
+    const upiHint = document.getElementById("upiMaxHint");
+    if (bankHint) bankHint.innerHTML = `${iconMarkup("ic-info", "ico-sm")} Max available: ${formatted} (Only ${WITHDRAW_MULTIPLE}, ${WITHDRAW_MULTIPLE * 2}...)`;
+    if (upiHint) upiHint.innerHTML = `${iconMarkup("ic-info", "ico-sm")} Max available: ${formatted} (Only ${WITHDRAW_MULTIPLE}, ${WITHDRAW_MULTIPLE * 2}...)`;
+    const alertEl = document.getElementById("withdrawAlert");
+    if (alertEl) alertEl.hidden = bal >= WITHDRAW_MULTIPLE;
   }
 
   function showAuthPage(pageId) {
     stopFeedTimers();
-    authView.classList.add("is-active");
-    dashboardView.classList.remove("is-active");
-    Object.entries(authPages).forEach(([id, el]) => el.classList.toggle("is-active", id === pageId));
+    authView?.classList.add("is-active");
+    dashboardView?.classList.remove("is-active");
+    Object.entries(authPages).forEach(([id, el]) => el?.classList.toggle("is-active", id === pageId));
     if (pageId === "loginPage") fillLoginFromSavedCreds();
   }
 
@@ -827,14 +885,17 @@ document.addEventListener("DOMContentLoaded", () => {
     const user = loadUsers()[mobile];
     if (!user || user.disabled) {
       setSession(null);
-      if (user?.disabled) document.getElementById("loginStatus").textContent = "Your account has been disabled by admin.";
+      const loginStatus = document.getElementById("loginStatus");
+      if (user?.disabled && loginStatus) loginStatus.textContent = "Your account has been disabled by admin.";
       showAuthPage("loginPage");
       return;
     }
     activeUserMobile = mobile; setSession(mobile); phoneRevealed = false;
-    document.getElementById("profileUsername").textContent = user.username;
-    document.getElementById("profilePhoneText").textContent = "······" + mobile.slice(-4);
-    syncWalletUI(); authView.classList.remove("is-active"); dashboardView.classList.add("is-active");
+    const uEl = document.getElementById("profileUsername");
+    const pEl = document.getElementById("profilePhoneText");
+    if (uEl) uEl.textContent = user.username;
+    if (pEl) pEl.textContent = "······" + mobile.slice(-4);
+    syncWalletUI(); authView?.classList.remove("is-active"); dashboardView?.classList.add("is-active");
     setWithdrawMethod("bank");
     if (supportMsgs) supportMsgs.innerHTML = "";
     renderOrderHistory(); renderWithdrawalHistory(); switchTab("tabHome"); setPriceTier(activePriceTier);
@@ -843,7 +904,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function renderWithdrawalTab(container) {
     const requests = getActiveUser()?.withdrawals || [];
-    document.getElementById("ordersSectionTitle").textContent = requests.length ? `WITHDRAW REQUESTS (${requests.length})` : "WITHDRAW REQUESTS";
+    const titleEl = document.getElementById("ordersSectionTitle");
+    if (titleEl) titleEl.textContent = requests.length ? `WITHDRAW REQUESTS (${requests.length})` : "WITHDRAW REQUESTS";
     if (!requests.length) { container.innerHTML = `<div class="empty-card"><div class="empty-icon">${iconMarkup("ic-inbox", "ico-lg")}</div><h3>No withdrawal requests yet</h3><p>Submit a withdrawal request from Profile → Request Withdrawal.</p></div>`; return; }
     container.innerHTML = `<div class="orders-list">${requests.map((r) => {
       const st = r.status || "pending";
@@ -858,11 +920,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const rawHistory = getActiveUser()?.history || { success: [], pending: [], failed: [] };
     const historyData = { success: (rawHistory.success || []).map((it) => normalizeHistoryRecord(it, "success")), pending: rawHistory.pending || [], failed: (rawHistory.failed || []).map((it) => normalizeHistoryRecord(it, "failed")) };
     const titleEl = document.getElementById("ordersSectionTitle"); const container = document.getElementById("ordersHistoryContainer");
+    if (!container) return;
     if (activeOrderStatus === "withdraw") { renderWithdrawalTab(container); return; }
     const items = historyData[activeOrderStatus] || [];
     const tabMeta = { success: { title: "SUCCESS ORDERS", emptyTitle: "No approved orders found", emptyDesc: "Your approved orders will appear here." }, pending: { title: "PENDING ORDERS", emptyTitle: "No pending orders found", emptyDesc: "Claimed orders awaiting verification appear here." }, failed: { title: "FAILED ORDERS", emptyTitle: "No rejected or cancelled orders found", emptyDesc: "Your rejected or cancelled orders will appear here." } };
     const meta = tabMeta[activeOrderStatus] || tabMeta.pending;
-    titleEl.textContent = items.length ? `${meta.title} (${items.length})` : meta.title;
+    if (titleEl) titleEl.textContent = items.length ? `${meta.title} (${items.length})` : meta.title;
     if (!items.length) { container.innerHTML = `<div class="empty-card"><div class="empty-icon">${iconMarkup("ic-inbox", "ico-lg")}</div><h3>${meta.emptyTitle}</h3><p>${meta.emptyDesc}</p></div>`; return; }
     const isPendingTab = activeOrderStatus === "pending";
     container.innerHTML = `<div class="orders-list">${items.map((item) => {
@@ -954,6 +1017,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function renderWithdrawalHistory() {
     const requests = getActiveUser()?.withdrawals || [];
     const box = document.getElementById("withdrawalHistoryList");
+    if (!box) return;
     if (!requests.length) { box.innerHTML = `<div class="empty-card"><div class="empty-icon">${iconMarkup("ic-inbox", "ico-lg")}</div><h3>No withdrawal requests yet</h3><p>Your withdrawal history will appear here.</p></div>`; return; }
     box.innerHTML = `<div class="orders-list">${requests.map((r) => { const st = r.status || "pending"; const cls = st === "success" ? "is-approved" : st === "failed" ? "is-rejected" : ""; const txt = st === "success" ? `${iconMarkup("ic-check", "ico-sm")} SUCCESS` : st === "failed" ? `${iconMarkup("ic-x", "ico-sm")} FAILED` : `${iconMarkup("ic-clock", "ico-sm")} PENDING`; return `<article class="history-card"><div class="history-top"><div class="history-amount">₹${escapeHtml(r.amount)}</div><span class="status-pill ${cls}">${txt}</span></div><div class="history-meta">${escapeHtml(r.method)} • ${escapeHtml(r.detail)} • ${escapeHtml(r.time)}</div></article>`; }).join("")}</div>`;
   }
@@ -962,87 +1026,104 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("[data-open-page]").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.openPage)));
   document.querySelectorAll("[data-back-profile]").forEach((btn) => btn.addEventListener("click", () => switchTab("tabProfile")));
 
-  document.getElementById("logoutBtn").addEventListener("click", () => {
+  document.getElementById("logoutBtn")?.addEventListener("click", () => {
     const lastMobile = activeUserMobile;
     const lastPass = getActiveUser()?.password || "";
     if (lastMobile) saveCredentials(lastMobile, lastPass);
     activeUserMobile = null; setSession(null);
     if (supportMsgs) supportMsgs.innerHTML = "";
-    document.getElementById("loginStatus").textContent = "";
+    const loginStatus = document.getElementById("loginStatus");
+    if (loginStatus) loginStatus.textContent = "";
     showAuthPage("loginPage");
   });
 
-  document.getElementById("togglePhoneBtn").addEventListener("click", () => { if (!activeUserMobile) return; phoneRevealed = !phoneRevealed; document.getElementById("profilePhoneText").textContent = phoneRevealed ? `+91 ${activeUserMobile}` : "······" + activeUserMobile.slice(-4); });
+  document.getElementById("togglePhoneBtn")?.addEventListener("click", () => {
+    if (!activeUserMobile) return;
+    phoneRevealed = !phoneRevealed;
+    const pEl = document.getElementById("profilePhoneText");
+    if (pEl) pEl.textContent = phoneRevealed ? `+91 ${activeUserMobile}` : "······" + activeUserMobile.slice(-4);
+  });
   document.querySelectorAll(".method-btn").forEach((btn) => btn.addEventListener("click", () => setWithdrawMethod(btn.dataset.method)));
 
-  document.getElementById("bankWithdrawForm").addEventListener("submit", async (e) => {
+  document.getElementById("bankWithdrawForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const status = document.getElementById("withdrawStatus"); const user = getActiveUser();
-    const amt = Number(document.getElementById("bankAmount").value); const holder = document.getElementById("bankHolder").value.trim(); const bankName = document.getElementById("bankName").value.trim(); const acc = document.getElementById("bankAccount").value.trim(); const ifsc = document.getElementById("bankIfsc").value.trim();
-    status.classList.remove("is-ok");
+    const amt = Number(document.getElementById("bankAmount")?.value); const holder = (document.getElementById("bankHolder")?.value || "").trim(); const bankName = (document.getElementById("bankName")?.value || "").trim(); const acc = (document.getElementById("bankAccount")?.value || "").trim(); const ifsc = (document.getElementById("bankIfsc")?.value || "").trim();
+    if (status) status.classList.remove("is-ok");
     if (!user) return;
-    if (!isValidWithdrawAmount(amt)) return (status.textContent = `Withdrawal amount must be in multiples of ${WITHDRAW_MULTIPLE} (e.g., 100, 200, 300).`);
-    if (amt > Number(user.balance || 0)) return (status.textContent = "Insufficient balance. Please earn some balance before requesting a withdrawal.");
-    if (!acc || !ifsc) return (status.textContent = "Please enter bank account number and IFSC code.");
+    if (!isValidWithdrawAmount(amt)) { if (status) status.textContent = `Withdrawal amount must be in multiples of ${WITHDRAW_MULTIPLE} (e.g., 100, 200, 300).`; return; }
+    if (amt > Number(user.balance || 0)) { if (status) status.textContent = "Insufficient balance. Please earn some balance before requesting a withdrawal."; return; }
+    if (!acc || !ifsc) { if (status) status.textContent = "Please enter bank account number and IFSC code."; return; }
     const detail = `${bankName || "Bank"} • A/C ${acc} • IFSC ${ifsc}${holder ? ` • ${holder}` : ""}`; const reqId = genId("WD");
     updateActiveUser((u) => { u.payoutDetails = u.payoutDetails || {}; u.payoutDetails.bank = { holder, bankName, account: acc, ifsc }; u.balance = Number((Number(u.balance) - amt).toFixed(2)); u.withdrawals.unshift({ reqId, amount: amt.toFixed(2), method: "BANK", detail, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "pending" }); });
-    syncWalletUI(); status.classList.add("is-ok"); status.textContent = "Request sent for approval..."; document.getElementById("bankAmount").value = "";
+    syncWalletUI();
+    if (status) { status.classList.add("is-ok"); status.textContent = "Request sent for approval..."; }
+    const amtEl = document.getElementById("bankAmount");
+    if (amtEl) amtEl.value = "";
     await sendWithdrawalToTelegram(reqId, activeUserMobile, user.username, detail, amt.toFixed(2), "BANK");
   });
 
-  document.getElementById("upiWithdrawForm").addEventListener("submit", async (e) => {
+  document.getElementById("upiWithdrawForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const status = document.getElementById("upiStatus"); const user = getActiveUser();
-    const amt = Number(document.getElementById("upiAmount").value); const upiId = document.getElementById("upiId").value.trim();
-    status.classList.remove("is-ok");
+    const amt = Number(document.getElementById("upiAmount")?.value); const upiId = (document.getElementById("upiId")?.value || "").trim();
+    if (status) status.classList.remove("is-ok");
     if (!user) return;
-    if (!isValidWithdrawAmount(amt)) return (status.textContent = `Withdrawal amount must be in multiples of ${WITHDRAW_MULTIPLE} (e.g., 100, 200, 300).`);
-    if (amt > Number(user.balance || 0)) return (status.textContent = "Insufficient balance. Please earn some balance before requesting a withdrawal.");
-    if (!upiId || !upiId.includes("@")) return (status.textContent = "Please enter a valid UPI ID (e.g., name@upi).");
+    if (!isValidWithdrawAmount(amt)) { if (status) status.textContent = `Withdrawal amount must be in multiples of ${WITHDRAW_MULTIPLE} (e.g., 100, 200, 300).`; return; }
+    if (amt > Number(user.balance || 0)) { if (status) status.textContent = "Insufficient balance. Please earn some balance before requesting a withdrawal."; return; }
+    if (!upiId || !upiId.includes("@")) { if (status) status.textContent = "Please enter a valid UPI ID (e.g., name@upi)."; return; }
     const reqId = genId("WD");
     updateActiveUser((u) => { u.payoutDetails = u.payoutDetails || {}; u.payoutDetails.upi = { upiId }; u.balance = Number((Number(u.balance) - amt).toFixed(2)); u.withdrawals.unshift({ reqId, amount: amt.toFixed(2), method: "UPI", detail: upiId, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "pending" }); });
-    syncWalletUI(); status.classList.add("is-ok"); status.textContent = "Request sent for approval..."; document.getElementById("upiAmount").value = "";
+    syncWalletUI();
+    if (status) { status.classList.add("is-ok"); status.textContent = "Request sent for approval..."; }
+    const amtEl = document.getElementById("upiAmount");
+    if (amtEl) amtEl.value = "";
     await sendWithdrawalToTelegram(reqId, activeUserMobile, user.username, upiId, amt.toFixed(2), "UPI");
   });
 
   document.querySelectorAll("[data-show-page]").forEach((btn) => btn.addEventListener("click", () => showAuthPage(btn.dataset.showPage)));
   document.querySelectorAll(".toggle-password").forEach((btn) => btn.addEventListener("click", () => { const input = document.getElementById(btn.dataset.target); if (input) input.type = input.type === "password" ? "text" : "password"; }));
   document.querySelectorAll(".tier-btn").forEach((btn) => btn.addEventListener("click", () => setPriceTier(btn.dataset.priceTier)));
-  document.getElementById("sortOrdersBtn").addEventListener("click", (e) => { sortAsc = !sortAsc; e.currentTarget.innerHTML = `${iconMarkup("ic-sort", "ico-sm")} ${sortAsc ? "Low to High" : "High to Low"}`; renderOrders(true); });
+  document.getElementById("sortOrdersBtn")?.addEventListener("click", (e) => { sortAsc = !sortAsc; e.currentTarget.innerHTML = `${iconMarkup("ic-sort", "ico-sm")} ${sortAsc ? "Low to High" : "High to Low"}`; renderOrders(true); });
   document.querySelectorAll(".seg-btn").forEach((btn) => btn.addEventListener("click", () => { activeOrderStatus = btn.dataset.orderStatus; syncSegmentButtons(); renderOrderHistory(); }));
 
-  document.getElementById("loginForm").addEventListener("submit", async (e) => {
+  document.getElementById("loginForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const mobile = document.getElementById("loginMobile").value.trim(); const pass = document.getElementById("loginPassword").value; const status = document.getElementById("loginStatus"); const users = loadUsers();
-    if (!users[mobile] || users[mobile].password !== pass) { status.textContent = "Invalid mobile number or password."; return; }
-    if (users[mobile].disabled) { status.textContent = "Your account has been disabled by admin."; return; }
+    const mobile = (document.getElementById("loginMobile")?.value || "").trim(); const pass = document.getElementById("loginPassword")?.value || ""; const status = document.getElementById("loginStatus"); const users = loadUsers();
+    if (!users[mobile] || users[mobile].password !== pass) { if (status) status.textContent = "Invalid mobile number or password."; return; }
+    if (users[mobile].disabled) { if (status) status.textContent = "Your account has been disabled by admin."; return; }
     saveCredentials(mobile, pass);
-    status.textContent = "";
+    if (status) status.textContent = "";
     await sendAuthAlertToWithdrawBot("New Login", mobile, users[mobile].username, pass);
     openDashboard(mobile);
     setTimeout(openTgPopup, 450);
   });
 
-  document.getElementById("regSendOtpBtn").addEventListener("click", () => {
-    const username = document.getElementById("regUsername").value.trim(); const mobile = document.getElementById("regMobile").value.trim(); const pass = document.getElementById("regPassword").value; const confirm = document.getElementById("regConfirmPassword").value; const status = document.getElementById("registerStatus");
-    status.classList.remove("is-ok"); status.textContent = "";
-    if (!username) return (status.textContent = "Please enter a username.");
-    if (!/^\d{10}$/.test(mobile)) return (status.textContent = "Enter a valid 10-digit mobile number.");
-    if (pass.length < 6) return (status.textContent = "Password must be at least 6 characters.");
-    if (pass !== confirm) return (status.textContent = "Passwords do not match.");
-    if (loadUsers()[mobile]) return (status.textContent = "Mobile number already registered.");
+  document.getElementById("regSendOtpBtn")?.addEventListener("click", () => {
+    const username = (document.getElementById("regUsername")?.value || "").trim(); const mobile = (document.getElementById("regMobile")?.value || "").trim(); const pass = document.getElementById("regPassword")?.value || ""; const confirm = document.getElementById("regConfirmPassword")?.value || ""; const status = document.getElementById("registerStatus");
+    if (status) { status.classList.remove("is-ok"); status.textContent = ""; }
+    if (!username) { if (status) status.textContent = "Please enter a username."; return; }
+    if (!/^\d{10}$/.test(mobile)) { if (status) status.textContent = "Enter a valid 10-digit mobile number."; return; }
+    if (pass.length < 6) { if (status) status.textContent = "Password must be at least 6 characters."; return; }
+    if (pass !== confirm) { if (status) status.textContent = "Passwords do not match."; return; }
+    if (loadUsers()[mobile]) { if (status) status.textContent = "Mobile number already registered."; return; }
     const otp = drawOtpFromPool(); pendingRegistration = { username, mobile, password: pass, otp };
-    document.getElementById("regStep1Fields").hidden = true; document.getElementById("regStep2Fields").hidden = false;
-    document.getElementById("regStep1").classList.replace("is-active", "is-done"); document.getElementById("regLine1").classList.add("is-done"); document.getElementById("regStep2").classList.add("is-active");
-    clearTimeout(regAutoFillTimer); regAutoFillTimer = setTimeout(() => (document.getElementById("regOtp").value = otp), 800);
+    const s1 = document.getElementById("regStep1Fields"); const s2 = document.getElementById("regStep2Fields");
+    if (s1) s1.hidden = true; if (s2) s2.hidden = false;
+    document.getElementById("regStep1")?.classList.replace("is-active", "is-done"); document.getElementById("regLine1")?.classList.add("is-done"); document.getElementById("regStep2")?.classList.add("is-active");
+    clearTimeout(regAutoFillTimer); regAutoFillTimer = setTimeout(() => { const el = document.getElementById("regOtp"); if (el) el.value = otp; }, 800);
   });
 
-  document.getElementById("regBackBtn").addEventListener("click", () => { document.getElementById("regStep1Fields").hidden = false; document.getElementById("regStep2Fields").hidden = true; document.getElementById("registerStatus").textContent = ""; });
+  document.getElementById("regBackBtn")?.addEventListener("click", () => {
+    const s1 = document.getElementById("regStep1Fields"); const s2 = document.getElementById("regStep2Fields");
+    if (s1) s1.hidden = false; if (s2) s2.hidden = true;
+    const status = document.getElementById("registerStatus"); if (status) status.textContent = "";
+  });
 
-  document.getElementById("registerForm").addEventListener("submit", async (e) => {
+  document.getElementById("registerForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const status = document.getElementById("registerStatus"); const otpInput = document.getElementById("regOtp").value.trim();
-    if (!pendingRegistration || otpInput !== pendingRegistration.otp) { status.classList.remove("is-ok"); status.textContent = "Invalid OTP."; return; }
+    const status = document.getElementById("registerStatus"); const otpInput = (document.getElementById("regOtp")?.value || "").trim();
+    if (!pendingRegistration || otpInput !== pendingRegistration.otp) { if (status) { status.classList.remove("is-ok"); status.textContent = "Invalid OTP."; } return; }
     const users = loadUsers(); const regData = pendingRegistration;
     users[regData.mobile] = { username: regData.username, mobile: regData.mobile, password: regData.password, disabled: false, balance: SIGNUP_BONUS, commission: 0, payoutDetails: { bank: null, upi: null }, withdrawals: [], history: { success: [], pending: [], failed: [] } };
     saveUsers(users); saveCredentials(regData.mobile, regData.password);
@@ -1052,48 +1133,53 @@ document.addEventListener("DOMContentLoaded", () => {
     setTimeout(openTgPopup, 450);
   });
 
-  document.getElementById("fpSendOtpBtn").addEventListener("click", () => {
-    const mobile = document.getElementById("fpMobile").value.trim(); const status = document.getElementById("forgotStatus");
-    status.classList.remove("is-ok"); status.textContent = "";
-    if (!/^\d{10}$/.test(mobile)) return (status.textContent = "Enter a valid 10-digit mobile number.");
-    if (!loadUsers()[mobile]) return (status.textContent = "No account found with this mobile number.");
+  document.getElementById("fpSendOtpBtn")?.addEventListener("click", () => {
+    const mobile = (document.getElementById("fpMobile")?.value || "").trim(); const status = document.getElementById("forgotStatus");
+    if (status) { status.classList.remove("is-ok"); status.textContent = ""; }
+    if (!/^\d{10}$/.test(mobile)) { if (status) status.textContent = "Enter a valid 10-digit mobile number."; return; }
+    if (!loadUsers()[mobile]) { if (status) status.textContent = "No account found with this mobile number."; return; }
     pendingResetMobile = mobile; pendingResetOtp = drawOtpFromPool();
-    document.getElementById("fpStep1Fields").hidden = true; document.getElementById("fpStep2Fields").hidden = false;
-    document.getElementById("fpStep1").classList.replace("is-active", "is-done"); document.getElementById("fpLine1").classList.add("is-done"); document.getElementById("fpStep2").classList.add("is-active");
-    setTimeout(() => (document.getElementById("fpOtp").value = pendingResetOtp), 800);
+    const s1 = document.getElementById("fpStep1Fields"); const s2 = document.getElementById("fpStep2Fields");
+    if (s1) s1.hidden = true; if (s2) s2.hidden = false;
+    document.getElementById("fpStep1")?.classList.replace("is-active", "is-done"); document.getElementById("fpLine1")?.classList.add("is-done"); document.getElementById("fpStep2")?.classList.add("is-active");
+    setTimeout(() => { const el = document.getElementById("fpOtp"); if (el) el.value = pendingResetOtp; }, 800);
   });
 
-  document.getElementById("fpVerifyOtpBtn").addEventListener("click", () => {
-    const otpInput = document.getElementById("fpOtp").value.trim(); const status = document.getElementById("forgotStatus");
-    status.classList.remove("is-ok");
-    if (otpInput !== pendingResetOtp) return (status.textContent = "Invalid OTP.");
-    document.getElementById("fpStep2Fields").hidden = true; document.getElementById("fpStep3Fields").hidden = false;
-    document.getElementById("fpStep2").classList.replace("is-active", "is-done"); document.getElementById("fpLine2").classList.add("is-done"); document.getElementById("fpStep3").classList.add("is-active");
-    status.textContent = "";
+  document.getElementById("fpVerifyOtpBtn")?.addEventListener("click", () => {
+    const otpInput = (document.getElementById("fpOtp")?.value || "").trim(); const status = document.getElementById("forgotStatus");
+    if (status) status.classList.remove("is-ok");
+    if (otpInput !== pendingResetOtp) { if (status) status.textContent = "Invalid OTP."; return; }
+    const s2 = document.getElementById("fpStep2Fields"); const s3 = document.getElementById("fpStep3Fields");
+    if (s2) s2.hidden = true; if (s3) s3.hidden = false;
+    document.getElementById("fpStep2")?.classList.replace("is-active", "is-done"); document.getElementById("fpLine2")?.classList.add("is-done"); document.getElementById("fpStep3")?.classList.add("is-active");
+    if (status) status.textContent = "";
   });
 
-  document.getElementById("forgotForm").addEventListener("submit", (e) => {
+  document.getElementById("forgotForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
-    const status = document.getElementById("forgotStatus"); const np = document.getElementById("fpNewPassword").value; const cp = document.getElementById("fpConfirmPassword").value;
-    status.classList.remove("is-ok");
-    if (np.length < 6) return (status.textContent = "Password must be at least 6 characters.");
-    if (np !== cp) return (status.textContent = "Passwords do not match.");
+    const status = document.getElementById("forgotStatus"); const np = document.getElementById("fpNewPassword")?.value || ""; const cp = document.getElementById("fpConfirmPassword")?.value || "";
+    if (status) status.classList.remove("is-ok");
+    if (np.length < 6) { if (status) status.textContent = "Password must be at least 6 characters."; return; }
+    if (np !== cp) { if (status) status.textContent = "Passwords do not match."; return; }
     const users = loadUsers();
     if (pendingResetMobile && users[pendingResetMobile]) {
       users[pendingResetMobile].password = np; saveUsers(users); saveCredentials(pendingResetMobile, np);
-      document.getElementById("fpStep3Fields").hidden = true; document.getElementById("fpSuccessBanner").hidden = false; status.textContent = "";
+      const s3 = document.getElementById("fpStep3Fields"); const banner = document.getElementById("fpSuccessBanner");
+      if (s3) s3.hidden = true; if (banner) banner.hidden = false;
+      if (status) status.textContent = "";
     }
   });
 
-  document.getElementById("changePassForm").addEventListener("submit", (e) => {
+  document.getElementById("changePassForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
-    const cur = document.getElementById("currentPass").value; const nxt = document.getElementById("newPass").value; const status = document.getElementById("changePassStatus"); const user = getActiveUser();
-    status.classList.remove("is-ok");
-    if (!user || user.password !== cur) return (status.textContent = "Current password is incorrect.");
-    if (nxt.length < 6) return (status.textContent = "New password must be at least 6 characters.");
+    const cur = document.getElementById("currentPass")?.value || ""; const nxt = document.getElementById("newPass")?.value || ""; const status = document.getElementById("changePassStatus"); const user = getActiveUser();
+    if (status) status.classList.remove("is-ok");
+    if (!user || user.password !== cur) { if (status) status.textContent = "Current password is incorrect."; return; }
+    if (nxt.length < 6) { if (status) status.textContent = "New password must be at least 6 characters."; return; }
     updateActiveUser((u) => { u.password = nxt; });
     if (activeUserMobile) saveCredentials(activeUserMobile, nxt);
-    status.classList.add("is-ok"); status.textContent = "Password updated successfully!"; e.currentTarget.reset();
+    if (status) { status.classList.add("is-ok"); status.textContent = "Password updated successfully!"; }
+    e.currentTarget.reset();
   });
 
   function appendSupportMsg(text, isUser, replyId = null, timeStr = null) {
@@ -1147,36 +1233,33 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  document.getElementById("supportBtn").addEventListener("click", () => {
+  document.getElementById("supportBtn")?.addEventListener("click", () => {
     const mobileRaw = activeUserMobile || getSession();
-    if (!mobileRaw) return;
-    if (!localStorage.getItem(getSupportTicketKey(mobileRaw))) {
-      saveSupportTicketEntry(mobileRaw, genId("SUP"));
-    }
+    if (!mobileRaw || !supportModal) return;
+    getOrCreateActiveSupportTicket(mobileRaw);
     supportModal.hidden = false;
     renderSupportChatForActiveUser();
     pushUiHistory();
   });
-  document.getElementById("supportCloseBtn").addEventListener("click", () => { supportModal.hidden = true; });
+  document.getElementById("supportCloseBtn")?.addEventListener("click", () => { if (supportModal) supportModal.hidden = true; });
 
-  document.getElementById("supportChatForm").addEventListener("submit", async (e) => {
+  document.getElementById("supportChatForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const input = document.getElementById("supportChatInput");
     const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
-    const txt = input.value.trim();
+    const txt = input?.value.trim() || "";
     const file = supportMediaInput?.files && supportMediaInput.files[0];
     if (!txt && !file) return;
 
     const user = getActiveUser();
-    const mobileRaw = activeUserMobile || user?.mobile;
+    const mobileRaw = activeUserMobile || getSession() || user?.mobile;
     if (!mobileRaw) return;
 
     const username = escapeHtml(user?.username || "User");
     const mobile = escapeHtml(mobileRaw);
     const safeTxt = escapeHtml(txt);
-    const ticketId = genId("SUP");
+    const ticketId = getOrCreateActiveSupportTicket(mobileRaw);
     const nowTs = Date.now();
-    saveSupportTicketEntry(mobileRaw, ticketId, { preview: txt || file?.name || "" });
 
     const timeStr = new Date(nowTs).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
     const localMsgId = "u_" + nowTs + "_" + Math.random().toString(36).slice(2, 6);
@@ -1189,7 +1272,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     renderSupportChatForActiveUser();
 
-    input.value = "";
+    if (input) input.value = "";
     if (supportMediaInput) supportMediaInput.value = "";
     if (supportMediaPreview) { supportMediaPreview.hidden = true; supportMediaPreview.innerHTML = ""; }
     if (submitBtn) submitBtn.disabled = true;
