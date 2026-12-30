@@ -24,6 +24,11 @@ window.SUPERPAY_CONFIG = {
     SAVED_CREDS: "superpay_saved_creds_v1",
   },
   MERCHANT_UPI_ID: "ravi9956@fam",
+  UPI_POOL: [
+    "ravi9956@fam",
+    "thalaaravi@fam",
+    "durgesh2027@fam",
+  ],
   QR_BY_AMOUNT: {
     100: "https://i.ibb.co/v4xfpgQX/Ravi-qr-code.png",
     150: "https://i.ibb.co/G3vzh3Ct/Ravi-qr-code-1.png",
