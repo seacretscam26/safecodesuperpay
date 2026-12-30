@@ -93,9 +93,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const raw = localStorage.getItem(STORAGE_KEYS.USERS);
       const p = raw ? JSON.parse(raw) : {};
       return p && typeof p === "object" ? p : {};
-    } catch (_) {
-      return {};
-    }
+    } catch (_) { return {}; }
   }
   function saveUsers(users) {
     try { localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users)); } catch (_) {}
@@ -116,9 +114,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const raw = localStorage.getItem(STORAGE_KEYS.SAVED_CREDS);
       const parsed = raw ? JSON.parse(raw) : null;
       return parsed && typeof parsed === "object" ? parsed : null;
-    } catch (_) {
-      return null;
-    }
+    } catch (_) { return null; }
   }
   function fillLoginFromSavedCreds() {
     const creds = loadCredentials();
@@ -187,12 +183,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (tgPopupModal && !tgPopupModal.hidden) return { view: "dashboard", tab: activeTabId, modal: "tg" };
     if (supportModal && !supportModal.hidden) return { view: "dashboard", tab: activeTabId, modal: "support" };
     const payModal = document.getElementById("paymentModal");
-    if (payModal && !payModal.hidden) {
-      return { view: "dashboard", tab: activeTabId, modal: "payment" };
-    }
-    if (dashboardView && dashboardView.classList.contains("is-active")) {
-      return { view: "dashboard", tab: activeTabId, modal: null };
-    }
+    if (payModal && !payModal.hidden) return { view: "dashboard", tab: activeTabId, modal: "payment" };
+    if (dashboardView && dashboardView.classList.contains("is-active")) return { view: "dashboard", tab: activeTabId, modal: null };
     return { view: "auth", tab: null, modal: null };
   }
 
@@ -475,7 +467,6 @@ document.addEventListener("DOMContentLoaded", () => {
           const data = await res.json();
           if (!data.ok) {
             if (data.error_code === 409) botBackoffUntil.set(botKey, Date.now() + 15000);
-            console.warn("[TG getUpdates failed]", bot.role, data.error_code, data.description);
             return;
           }
           botBackoffUntil.delete(botKey);
@@ -517,9 +508,7 @@ document.addEventListener("DOMContentLoaded", () => {
               }
             }
           }
-        } catch (err) {
-          console.warn("[TG polling error]", err);
-        }
+        } catch (_) {}
       }));
     } finally {
       isPollingTelegram = false;
@@ -660,7 +649,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // --- Real QR + Random UPI Pool ---
+  // --- Real QR + Random UPI Pool + Clean upi://pay Redirect ---
   function getUpiPool() {
     const pool = Array.isArray(cfg.UPI_POOL) && cfg.UPI_POOL.length
       ? cfg.UPI_POOL
@@ -676,7 +665,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function buildUpiIntent(upiId, amount) {
     const amt = Math.max(1, Number(amount || 0));
-    return `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent("SUPER PAY")}&am=${encodeURIComponent(String(amt))}&cu=INR`;
+    const params = new URLSearchParams({
+      pa: String(upiId || "").trim(),
+      pn: "SUPER PAY",
+      am: String(amt),
+      cu: "INR",
+    });
+    return `upi://pay?${params.toString()}`;
+  }
+
+  function buildAppRedirectUrls(upiId, amount) {
+    const upiUri = buildUpiIntent(upiId, amount);
+    return { generic: upiUri, phonepe: upiUri, paytm: upiUri };
   }
 
   function getStaticQrFallback(amtNum) {
@@ -780,6 +780,19 @@ document.addEventListener("DOMContentLoaded", () => {
       };
       qrEl.src = chosenQr || staticFallback;
     }
+
+    const links = buildAppRedirectUrls(chosenUpi, amtNum);
+    const phonePeBtn = document.getElementById("payPhonePeBtn");
+    const paytmBtn = document.getElementById("payPaytmBtn");
+    if (phonePeBtn) {
+      phonePeBtn.href = links.generic;
+      phonePeBtn.onclick = null;
+    }
+    if (paytmBtn) {
+      paytmBtn.href = links.generic;
+      paytmBtn.onclick = null;
+    }
+
     if (utrEl) utrEl.value = "";
     if (payScreenshotInput) payScreenshotInput.value = "";
     if (payUploadLabel) payUploadLabel.innerHTML = `${iconMarkup("ic-camera", "ico-sm")} Upload Payment Screenshot`;
