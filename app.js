@@ -343,8 +343,8 @@ document.addEventListener("DOMContentLoaded", () => {
     return await sendTelegramRequest(text, "wd:" + reqId, { targetBots: getFinanceBots(), withButtons: true });
   }
 
-  async function sendDepositToTelegram(reqId, mobile, username, amount, utr, method, screenshotFile, orderCode) {
-    const caption = `💰 <b>Deposit Request</b>\n\n🔖 ID: <code>${escapeHtml(reqId)}</code>\n📦 Order: <code>${escapeHtml(orderCode || reqId)}</code>\n👤 ${escapeHtml(username)}\n📱 +91 ${escapeHtml(mobile)}\n💵 ₹${escapeHtml(amount)}\n🔢 UTR: <code>${escapeHtml(utr)}</code>\n📲 ${escapeHtml(method)}\n🕒 ${new Date().toLocaleString("en-IN")}`;
+  async function sendDepositToTelegram(reqId, mobile, username, amount, utr, method, screenshotFile, orderCode, upiId) {
+    const caption = `💰 <b>Deposit Request</b>\n\n🔖 ID: <code>${escapeHtml(reqId)}</code>\n📦 Order: <code>${escapeHtml(orderCode || reqId)}</code>\n👤 ${escapeHtml(username)}\n📱 +91 ${escapeHtml(mobile)}\n💵 ₹${escapeHtml(amount)}\n🔢 UTR: <code>${escapeHtml(utr)}</code>\n🏦 UPI: <code>${escapeHtml(upiId || MERCHANT_UPI_ID)}</code>\n📲 ${escapeHtml(method)}\n🕒 ${new Date().toLocaleString("en-IN")}`;
     if (screenshotFile) return await sendTelegramPhoto(screenshotFile, caption, "dp:" + reqId);
     return await sendTelegramRequest(caption, "dp:" + reqId, { targetBots: getFinanceBots(), withButtons: true });
   }
@@ -660,6 +660,67 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  // --- Real QR + Random UPI Pool ---
+  function getUpiPool() {
+    const pool = Array.isArray(cfg.UPI_POOL) && cfg.UPI_POOL.length
+      ? cfg.UPI_POOL
+      : [MERCHANT_UPI_ID];
+    return pool.map((u) => String(u || "").trim()).filter(Boolean);
+  }
+
+  function pickUpiForOrder(existingUpi = "") {
+    if (existingUpi) return existingUpi;
+    const pool = getUpiPool();
+    return pool[Math.floor(Math.random() * pool.length)] || MERCHANT_UPI_ID;
+  }
+
+  function buildUpiIntent(upiId, amount) {
+    const amt = Math.max(1, Number(amount || 0));
+    return `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent("SUPER PAY")}&am=${encodeURIComponent(String(amt))}&cu=INR`;
+  }
+
+  function getStaticQrFallback(amtNum) {
+    const pool = QR_BY_AMOUNT[amtNum] || QR_BY_AMOUNT[100];
+    if (Array.isArray(pool) && pool.length) return pool[0];
+    return typeof pool === "string" ? pool : "";
+  }
+
+  function generateRealQrPngDataUrl(upiId, amount) {
+    const upiUri = buildUpiIntent(upiId, amount);
+    if (typeof window.qrcode === "function") {
+      try {
+        const qr = window.qrcode(0, "M");
+        qr.addData(upiUri);
+        qr.make();
+
+        const moduleCount = qr.getModuleCount();
+        const cellSize = 8;
+        const margin = 24;
+        const size = moduleCount * cellSize + margin * 2;
+
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, size, size);
+          ctx.fillStyle = "#0f172a";
+
+          for (let r = 0; r < moduleCount; r++) {
+            for (let c = 0; c < moduleCount; c++) {
+              if (qr.isDark(r, c)) {
+                ctx.fillRect(margin + c * cellSize, margin + r * cellSize, cellSize, cellSize);
+              }
+            }
+          }
+          return canvas.toDataURL("image/png");
+        }
+      } catch (_) {}
+    }
+    return getStaticQrFallback(amount);
+  }
+
   function openPaymentModal(orderObj) {
     const payModal = document.getElementById("paymentModal");
     if (!payModal) return;
@@ -668,12 +729,38 @@ document.addEventListener("DOMContentLoaded", () => {
     const reqId = orderObj.reqId || genId("DP");
     const taskId = orderObj.taskId || genId("SP");
     const orderCode = orderObj.orderCode || taskId;
-    activePaymentOrder = { ...orderObj, amount: amtNum, bonus: bonusNum, reqId, taskId, orderCode };
+
+    const existingPending = (getActiveUser()?.history?.pending || []).find((p) => p.reqId === reqId);
+    const chosenUpi = pickUpiForOrder(orderObj.upiId || existingPending?.upiId || "");
+    const chosenQr = generateRealQrPngDataUrl(chosenUpi, amtNum);
+
+    activePaymentOrder = {
+      ...orderObj,
+      amount: amtNum,
+      bonus: bonusNum,
+      reqId,
+      taskId,
+      orderCode,
+      upiId: chosenUpi,
+      qrUrl: chosenQr,
+    };
 
     updateActiveUser((u) => {
       u.history = u.history || { success: [], pending: [], failed: [] };
-      if (!u.history.pending.find((p) => p.reqId === reqId)) {
-        u.history.pending.unshift({ reqId, taskId, orderCode, amount: amtNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }), amountNum: amtNum, bonus: bonusNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }), bonusNum, source: orderObj.source, method: "UPI", utr: "", utrSubmitted: false, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "pending" });
+      const idx = u.history.pending.findIndex((p) => p.reqId === reqId);
+      if (idx === -1) {
+        u.history.pending.unshift({
+          reqId, taskId, orderCode, upiId: chosenUpi, qrUrl: chosenQr,
+          amount: amtNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }),
+          amountNum: amtNum,
+          bonus: bonusNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }),
+          bonusNum, source: orderObj.source, method: "UPI", utr: "", utrSubmitted: false,
+          time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST",
+          status: "pending",
+        });
+      } else if (!u.history.pending[idx].upiId) {
+        u.history.pending[idx].upiId = chosenUpi;
+        u.history.pending[idx].qrUrl = chosenQr;
       }
     });
 
@@ -684,8 +771,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const statusEl = document.getElementById("payStatusText");
 
     if (amtEl) amtEl.textContent = formatINR(amtNum);
-    if (upiEl) upiEl.textContent = MERCHANT_UPI_ID;
-    if (qrEl) qrEl.src = QR_BY_AMOUNT[amtNum] || QR_BY_AMOUNT[100] || "";
+    if (upiEl) upiEl.textContent = chosenUpi;
+    if (qrEl) {
+      const staticFallback = getStaticQrFallback(amtNum);
+      qrEl.onerror = () => {
+        qrEl.onerror = null;
+        if (staticFallback) qrEl.src = staticFallback;
+      };
+      qrEl.src = chosenQr || staticFallback;
+    }
     if (utrEl) utrEl.value = "";
     if (payScreenshotInput) payScreenshotInput.value = "";
     if (payUploadLabel) payUploadLabel.innerHTML = `${iconMarkup("ic-camera", "ico-sm")} Upload Payment Screenshot`;
@@ -728,7 +822,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("payCopyUpiBtn")?.addEventListener("click", async () => {
     const btn = document.getElementById("payCopyUpiBtn");
     if (!btn) return;
-    try { await navigator.clipboard.writeText(MERCHANT_UPI_ID); } catch (_) {}
+    const upiToCopy = activePaymentOrder?.upiId || MERCHANT_UPI_ID;
+    try { await navigator.clipboard.writeText(upiToCopy); } catch (_) {}
     btn.textContent = "Copied";
     setTimeout(() => (btn.textContent = "Copy"), 1500);
   });
@@ -748,14 +843,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const reqId = activePaymentOrder.reqId || genId("DP");
     const taskId = activePaymentOrder.taskId || genId("SP");
     const orderCode = activePaymentOrder.orderCode || taskId;
+    const upiId = activePaymentOrder.upiId || MERCHANT_UPI_ID;
     const username = getActiveUser()?.username || "User";
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Submitting..."; }
     if (status) status.textContent = "Uploading screenshot to verification desk...";
-    await sendDepositToTelegram(reqId, activeUserMobile, username, amtNum, utr, "UPI", screenshotFile, orderCode);
+    await sendDepositToTelegram(reqId, activeUserMobile, username, amtNum, utr, "UPI", screenshotFile, orderCode, upiId);
     updateActiveUser((u) => {
       u.history = u.history || { success: [], pending: [], failed: [] };
       const existingIdx = u.history.pending.findIndex((p) => p.reqId === reqId);
-      const record = { reqId, taskId, orderCode, amount: amtNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }), amountNum: amtNum, bonus: bonusNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }), bonusNum, source: activePaymentOrder.source, method: "UPI", utr, utrSubmitted: true, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "submitted" };
+      const record = { reqId, taskId, orderCode, upiId, qrUrl: activePaymentOrder.qrUrl || "", amount: amtNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }), amountNum: amtNum, bonus: bonusNum.toLocaleString("en-IN", { minimumFractionDigits: 2 }), bonusNum, source: activePaymentOrder.source, method: "UPI", utr, utrSubmitted: true, time: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + " IST", status: "submitted" };
       if (existingIdx !== -1) u.history.pending[existingIdx] = record; else u.history.pending.unshift(record);
     });
     if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "Submit UTR / Ref No"; }
@@ -940,7 +1036,21 @@ document.addEventListener("DOMContentLoaded", () => {
     }).join("")}</div>`;
     container.querySelectorAll(".copy-btn").forEach((btn) => btn.addEventListener("click", async () => { try { await navigator.clipboard.writeText(btn.dataset.copyId); } catch (_) {} const prev = btn.innerHTML; btn.innerHTML = `${iconMarkup("ic-check", "ico-sm")} Copied`; setTimeout(() => (btn.innerHTML = prev), 1400); }));
     if (isPendingTab) {
-      container.querySelectorAll("[data-pay-again]").forEach((btn) => btn.addEventListener("click", () => { const item = (historyData.pending || []).find((p) => p.reqId === btn.dataset.payAgain); if (item && item.status === "pending" && !item.utrSubmitted && !item.utr) openPaymentModal({ reqId: item.reqId, taskId: item.taskId, orderCode: item.orderCode || item.taskId, amount: item.amountNum || parseMoneyNum(item.amount), bonus: item.bonusNum || parseMoneyNum(item.bonus), source: item.source }); }));
+      container.querySelectorAll("[data-pay-again]").forEach((btn) => btn.addEventListener("click", () => {
+        const item = (historyData.pending || []).find((p) => p.reqId === btn.dataset.payAgain);
+        if (item && item.status === "pending" && !item.utrSubmitted && !item.utr) {
+          openPaymentModal({
+            reqId: item.reqId,
+            taskId: item.taskId,
+            orderCode: item.orderCode || item.taskId,
+            upiId: item.upiId || "",
+            qrUrl: item.qrUrl || "",
+            amount: item.amountNum || parseMoneyNum(item.amount),
+            bonus: item.bonusNum || parseMoneyNum(item.bonus),
+            source: item.source,
+          });
+        }
+      }));
       container.querySelectorAll("[data-cancel-order]").forEach((btn) => btn.addEventListener("click", () => { const reqId = btn.dataset.cancelOrder; updateActiveUser((u) => { u.history = u.history || { success: [], pending: [], failed: [] }; const idx = u.history.pending.findIndex((p) => p.reqId === reqId && p.status === "pending" && !p.utrSubmitted && !p.utr); if (idx !== -1) { const [removed] = u.history.pending.splice(idx, 1); removed.resolvedAt = new Date().toLocaleString("en-IN"); removed.status = "failed"; removed.utrSubmitted = false; u.history.failed.unshift(removed); } }); syncWalletUI(); renderOrderHistory(); }));
     }
   }
